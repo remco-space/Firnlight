@@ -46,7 +46,32 @@ struct SettingsView: View {
     @State private var isConfirmingReset = false
 
     var body: some View {
+        #if os(macOS)
+        // The Mac's Settings window is tabbed, as its convention is; the two
+        // adjustment surfaces (section 11) are tabs of their own.
+        TabView {
+            Tab("General", systemImage: "gearshape") { general }
+            Tab("Photo Standards", systemImage: "slider.horizontal.3") { StandardsSettingsView() }
+            Tab("Your Ranking", systemImage: "list.bullet.rectangle") { TraitsSettingsView() }
+        }
+        #else
+        general
+        #endif
+    }
+
+    private var general: some View {
         Form {
+            #if os(iOS)
+            // FR-11.1, FR-11.2: on iPhone and iPad the sheet is one stack, so
+            // the two adjustment surfaces are pages of it.
+            Section {
+                NavigationLink("Photo Standards") { StandardsSettingsView() }
+                NavigationLink("Your Ranking") { TraitsSettingsView() }
+            } footer: {
+                Text("The lines Firnlight draws about your photos, and what your ranking is made of — both yours to change.")
+            }
+            #endif
+
             Section {
                 Toggle(PhotosChangeKind.createAlbum.settingsLabel, isOn: $askBeforeCreatingAlbum)
                     .onChange(of: askBeforeCreatingAlbum) { _, ask in
@@ -76,7 +101,7 @@ struct SettingsView: View {
             } header: {
                 Text("Your Judgments")
             } footer: {
-                Text("Your duels, verdicts, ignored photos and album-size standard are the one thing Firnlight can’t work out again. A copy restores here or on another device; restoring adds to what’s already here rather than replacing it.")
+                Text("Your duels, verdicts, ignored photos, album-size standard and adjustments are the one thing Firnlight can’t work out again. A copy restores here or on another device; restoring adds to what’s already here rather than replacing it.")
             }
 
             Section {
@@ -205,6 +230,7 @@ struct SettingsView: View {
                     ? "Nothing new — every judgment in that file was already here."
                     : "Restored \(summary.choices) choices, \(summary.verdicts) verdicts and \(summary.ignores) ignored photos"
                         + (summary.corrections > 0 ? ", applied \(summary.corrections) correction\(summary.corrections == 1 ? "" : "s") to choices already here" : "")
+                        + (summary.adjustments > 0 ? ", took \(summary.adjustments) adjustment\(summary.adjustments == 1 ? "" : "s")" : "")
                         + (summary.standardAdopted ? ", and adopted its album-size standard." : ".")
                 // Restored judgments are judgments: the ranking, the grid, the
                 // duel pool and the album suggestion all rest on them (FR-4.5).
@@ -230,7 +256,7 @@ struct SettingsView: View {
                 // counts too: a choice voided in place by this restore
                 // (FR-5.12/FR-9.1) changed what the ranker replays exactly as
                 // a newly inserted row would, even though it added none.
-                if summary.choices + summary.verdicts + summary.ignores + summary.corrections > 0 {
+                if summary.choices + summary.verdicts + summary.ignores + summary.corrections + summary.adjustments > 0 {
                     try await PreferenceRanker(modelContainer: modelContext.container).prepare()
                 }
                 RankingClock.shared.bump()

@@ -77,6 +77,15 @@ final class LibraryCatchUp {
     /// place, so it never counts against this.
     private(set) var placeNamesPending = 0
 
+    /// FR-11.1: what the user's standards were when the library was last
+    /// looked over, so a change that calls for another look (the smallest
+    /// photo considered, or any standard that changes what the app makes of a
+    /// photo) starts one, and a change that does not — a trait switched off, a
+    /// variety standard — does not walk the library for nothing.
+    private var observedMinimumWidth = Adjustments.current.minimumPixelWidth
+    private var observedAnalysisGeneration = Adjustments.analysisGeneration
+    private var adjustmentsObserver: (any NSObjectProtocol)?
+
     /// Starts watching the library and catches up with it now. Safe to call
     /// repeatedly — the watcher is registered once.
     func begin(context: ModelContext, authorization: PhotoLibraryAuthorization) {
@@ -101,6 +110,31 @@ final class LibraryCatchUp {
         if placeNameTask == nil {
             placeNameTask = Task { [weak self] in await self?.runPlaceNameLookupLoop() }
         }
+        if adjustmentsObserver == nil {
+            adjustmentsObserver = NotificationCenter.default.addObserver(
+                forName: Adjustments.didChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.adjustmentsDidChange() }
+            }
+        }
+        observedMinimumWidth = Adjustments.current.minimumPixelWidth
+        observedAnalysisGeneration = Adjustments.analysisGeneration
+        request(afterSettling: false)
+    }
+
+    /// FR-11.1: a standard the user moved. Only a change that calls for
+    /// another pass over the library starts one (see `observedMinimumWidth`);
+    /// the pass itself is the ordinary catch-up — the scan admits or drops
+    /// photos by the new smallest size, and the analysis that follows
+    /// re-examines every record whose analysis version is behind
+    /// (`Adjustments.analysisGeneration` is part of it), in the background and
+    /// without touching a judgment (FR-5.2).
+    private func adjustmentsDidChange() {
+        let width = Adjustments.current.minimumPixelWidth
+        let generation = Adjustments.analysisGeneration
+        guard width != observedMinimumWidth || generation != observedAnalysisGeneration else { return }
+        observedMinimumWidth = width
+        observedAnalysisGeneration = generation
         request(afterSettling: false)
     }
 

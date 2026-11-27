@@ -15,7 +15,7 @@ extension Array {
 /// wallpaper candidate. Metadata only — no pixel data is requested here.
 ///
 /// Candidate pre-filter (cheap, before any pixels are ever loaded):
-/// image media type, landscape orientation, width ≥ `Thresholds.minimumCandidatePixelWidth`,
+/// image media type, landscape orientation, width ≥ the user's smallest-photo standard (FR-11.1, `Standard.minimumWidth`),
 /// and not a screenshot.
 @MainActor
 @Observable
@@ -813,7 +813,7 @@ final class LibraryScanner {
     /// Metadata-only wallpaper pre-filter; never touches pixel data.
     private func isCandidate(_ asset: PHAsset) -> Bool {
         asset.pixelWidth > asset.pixelHeight
-            && asset.pixelWidth >= Thresholds.minimumCandidatePixelWidth
+            && asset.pixelWidth >= Adjustments.current.minimumPixelWidth
             && !asset.mediaSubtypes.contains(.photoScreenshot)
     }
 }

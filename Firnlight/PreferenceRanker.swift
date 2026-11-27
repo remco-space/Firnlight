@@ -49,10 +49,9 @@ import os
 /// Choice model: P(winner beats loser) = sigmoid(s_winner − s_loser).
 ///
 /// The weights are a **batch MAP fit**, not one online step per choice: every
-/// choice (and every pseudo-choice — the favorites seed and each bad verdict,
+/// choice (and every pseudo-choice — each bad verdict,
 /// see below) is a term Σ c·softplus(−(s_winner − s_loser)) in one convex
-/// objective (c = 1, except `Thresholds.rankerFavoriteSeedWeight` for a
-/// favorite pseudo-choice), minimized in one shot by `fitWeights`'s L-BFGS solver, with an
+/// objective (c = 1), minimized in one shot by `fitWeights`'s L-BFGS solver, with an
 /// L2 penalty pulling each of three parameter blocks (feature print, scalar
 /// traits, place) toward its own prior — `initialScalarWeights`/0/0, FR-5.4's
 /// opening guess — so an untrained weight starts exactly where it always has
@@ -79,10 +78,10 @@ import os
 /// see REQUIREMENTS.md).
 ///
 /// Weights persist as JSON in Application Support. If the file is missing (or
-/// stale — see `Weights.algorithmVersion`), weights are rebuilt by seeding
-/// from Photos favorites (pseudo-choices: favorite beats random
-/// non-favorite) and then fitting every ChoiceRecord and bad VerdictRecord
-/// term at once (FR-5.3) — order no longer matters (see above), so unlike
+/// stale — see `Weights.algorithmVersion`), weights are rebuilt by fitting
+/// every ChoiceRecord and bad VerdictRecord term at once, from the prior
+/// (aesthetics 1, favorite `Thresholds.favoriteRankBoost`, all else 0 —
+/// FR-5.4's opening guess) (FR-5.3) — order no longer matters (see above), so unlike
 /// the SGD revision this replaced, the replay needs no interleaved
 /// timestamp ordering across the two record kinds, only every term present.
 /// Every later choice or verdict (`record`/`recordVerdicts`) appends one more
@@ -124,7 +123,8 @@ nonisolated enum ScalarTrait: Int, CaseIterable, Sendable {
     /// 1 = level horizon or none visible, 0 = tilted at or past
     /// `Thresholds.horizonMaxTiltDegrees`.
     case levelness
-    /// 0 at `Thresholds.minimumCandidatePixelWidth`, 1 at
+    /// 0 at `Thresholds.resolutionTraitFloorWidth` (fixed: not the user's
+    /// smallest-photo standard, FR-11.1), 1 at
     /// `Thresholds.resolutionFullScoreWidth`, log scale between.
     case resolution
     // FR-5.2's "when", as two harmonics of the calendar year rather than one
@@ -220,6 +220,13 @@ nonisolated enum ScalarTrait: Int, CaseIterable, Sendable {
     /// to express "any mismatch is worse" and "wide beats tall" at once —
     /// either alone can state only one of the two.
     case aspectSkew
+    /// Whether the photo is a Photos favorite, 0 or 1 (FR-5.4). A trait like
+    /// any other (FR-5.2): it starts from an opening guess — a favorite is a
+    /// sign of a better wallpaper, `Thresholds.favoriteRankBoost` — and from
+    /// there the user's duels decide how much it counts, or whether it counts
+    /// at all, exactly as for every other. Appended last: see this enum's own
+    /// note on never reordering.
+    case isFavorite
 
     /// The value a photo takes on this trait when it was never measured for
     /// it (FR-3.8): the point on the trait's own scale that carries no
@@ -248,7 +255,7 @@ nonisolated enum ScalarTrait: Int, CaseIterable, Sendable {
         case .levelness: 1
         // 0…1 scales: the midpoint.
         case .resolution, .cropLoss,
-             .isPanorama, .isHDR, .isDepthEffect, .isLivePhoto,
+             .isPanorama, .isHDR, .isDepthEffect, .isLivePhoto, .isFavorite,
              .personProminence, .subjectProminence, .subjectCentrality,
              .luminance, .colorfulness, .foregroundCoverage, .subjectCount,
              .animalProminence, .textCoverage: 0.5
@@ -407,21 +414,6 @@ actor PreferenceRanker {
         }
     }
 
-    /// Deterministic RNG (SplitMix64) so seeding a fresh weights file from the
-    /// same favorites + choice history rebuilds the exact same ranking — the
-    /// choices must be sufficient to reproduce it (FR-7.1).
-    private struct SplitMix64: RandomNumberGenerator {
-        private var state: UInt64
-        init(seed: UInt64) { state = seed }
-        mutating func next() -> UInt64 {
-            state &+= 0x9E3779B97F4A7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            return z ^ (z >> 31)
-        }
-    }
-
     // FR-5.14's five-scale place hierarchy is `PlaceHierarchy.ScaleKeys` —
     // a real, published name per scale (a town, a landscape, a region, a
     // country, and — where the network allows — what Apple's maps call the
@@ -463,8 +455,7 @@ actor PreferenceRanker {
 
     /// One term of `fitWeights`'s objective: "winner" scores higher than
     /// "loser". Built from real `Entry`s for an ordinary choice, or from a
-    /// synthetic `Entry` for a pseudo-choice (`appendFavoriteTerms`'s
-    /// favorite-over-random-non-favorite, `appendBadVerdictTerm`'s
+    /// synthetic `Entry` for a pseudo-choice (`appendBadVerdictTerm`'s
     /// neutral-reference-over-bad-photo) — the fit treats every term
     /// identically either way, which is exactly FR-5.7's "the same signal
     /// strength as losing a duel". Value type, holding its own copies of
@@ -475,14 +466,13 @@ actor PreferenceRanker {
         let winner: Entry
         let loser: Entry
         /// How much this term counts in the objective: 1 for a real choice
-        /// or a bad verdict, `Thresholds.rankerFavoriteSeedWeight` for a
-        /// favorite pseudo-choice (see that constant for why a favorite is
-        /// weaker evidence than a duel).
+        /// or a bad verdict — every term there is. (A Photos favorite used to
+        /// be a down-weighted pseudo-choice here; it is a trait now, FR-5.4.)
         var weight: Float = 1
     }
 
     /// Every term `fitWeights` minimizes over — the running set `prepare()`
-    /// builds (seed favorites + every applicable choice + every applicable
+    /// builds (every applicable choice + every applicable
     /// bad verdict) and `record`/`recordVerdicts` append one term to at a
     /// time. See this actor's own doc comment for why appending one term and
     /// re-fitting from here, rather than taking one online step, is what
@@ -490,7 +480,7 @@ actor PreferenceRanker {
     private var trainingTerms: [DuelTerm] = []
 
     // An algorithmVersion mismatch (or undecodable file) triggers an automatic
-    // rebuild: re-seed from current favorites + full choice replay + re-rank.
+    // rebuild: full choice replay from the prior + re-rank.
     private struct Weights: Codable {
         var algorithmVersion: Int = 1
         var feature: [Float]
@@ -507,7 +497,6 @@ actor PreferenceRanker {
         /// so this only ever grows as new places are encountered; nothing
         /// here ever needs a count-mismatch check the way `scalars` does.
         var place: [String: Float]
-        var seededWithFavorites: Bool
         /// How many judgments these weights already contain — see
         /// `applicableJudgmentCount`. Optional so weights written before this
         /// existed decode, and simply trigger one rebuild.
@@ -516,9 +505,10 @@ actor PreferenceRanker {
         /// against — see `favoriteFingerprint(of:)`. FR-5.4: "What the user has
         /// said [in Photos] is folded in whenever the app learns of it — a
         /// favorite found by a later scan counts the same as one found by the
-        /// first." `prepare()` regenerates `appendFavoriteTerms()`'s
-        /// pseudo-choices into `trainingTerms` on every call, but only a
-        /// *rebuild* actually re-fits `weights` against them, so a change to
+        /// first." `isFavorite` is a trait (`ScalarTrait.isFavorite`), and
+        /// `trainingTerms` hold each judged photo's trait values as they were
+        /// when the terms were built, so only a *rebuild* re-fits `weights`
+        /// against a photo's new standing; a change to
         /// the favorite set has to be detected the same way a change to the
         /// judgment set already is (`judgmentCount`) — by comparing against
         /// what these weights were built from — or a favorite discovered
@@ -566,8 +556,7 @@ actor PreferenceRanker {
     private var weights = Weights(
         feature: [],
         scalars: PreferenceRanker.initialScalarWeights,
-        place: [:],
-        seededWithFavorites: false
+        place: [:]
     )
 
     /// Untrained coefficients: every trait at 0 except `aesthetics` at 1, so
@@ -575,7 +564,15 @@ actor PreferenceRanker {
     /// of the photos and nothing else — FR-5.4's "opening guess only, which
     /// anything the user then says fully supersedes".
     private static let initialScalarWeights: [Float] =
-        ScalarTrait.allCases.map { $0 == .aesthetics ? 1 : 0 }
+        ScalarTrait.allCases.map { trait in
+            switch trait {
+            case .aesthetics: 1
+            // FR-5.4: a favorite is taken as a sign of a better wallpaper —
+            // an opening guess the user's duels then move.
+            case .isFavorite: Thresholds.favoriteRankBoost
+            default: 0
+            }
+        }
     private var judgedPairs: Set<String> = []
     private var isPrepared = false
     /// Set by `loadEntries()` on every call — see `Weights.gazetteerFingerprint`.
@@ -622,7 +619,6 @@ actor PreferenceRanker {
         // unlike the SGD revision this replaced, which needed them
         // interleaved in the exact timestamp order the user produced them.
         trainingTerms = []
-        let seededPairs = appendFavoriteTerms()
         for choice in choices {
             appendChoiceTerm(winnerKey: choice.winnerKey, loserKey: choice.loserKey)
         }
@@ -645,7 +641,6 @@ actor PreferenceRanker {
                 feature: Array(repeating: 0, count: dimension),
                 scalars: Self.initialScalarWeights,
                 place: [:],
-                seededWithFavorites: true,
                 judgmentCount: applicable,
                 favoriteFingerprint: currentFavorites,
                 gazetteerFingerprint: currentGazetteerFingerprint,
@@ -653,7 +648,7 @@ actor PreferenceRanker {
             )
             let elapsed = fitWeights(warmStart: false)
             saveWeights()
-            Self.log.info("Rebuilt weights: seeded \(seededPairs) favorite pseudo-choices, fit \(choices.count) choices + \(badVerdicts.count) bad verdicts (\(self.trainingTerms.count) terms) in \(elapsed.milliseconds, format: .fixed(precision: 1))ms, \(elapsed.iterations) L-BFGS iterations")
+            Self.log.info("Rebuilt weights: fit \(choices.count) choices + \(badVerdicts.count) bad verdicts (\(self.trainingTerms.count) terms) in \(elapsed.milliseconds, format: .fixed(precision: 1))ms, \(elapsed.iterations) L-BFGS iterations")
         }
 
         recomputeScores()
@@ -687,9 +682,9 @@ actor PreferenceRanker {
         // not just add one more, so `trainingTerms` has to be rebuilt from
         // the current judgment set from scratch, same as a version bump.
         //
-        // Same for the favorite set (FR-5.4): `appendFavoriteTerms()`'s
-        // pseudo-choices only get re-fit into `weights` as part of a
-        // rebuild (see `Weights.favoriteFingerprint`'s doc comment), so a
+        // Same for the favorite set (FR-5.4): a favorite is a trait, and
+        // the terms judged photos contributed to the fit only pick up a
+        // changed trait value as part of a rebuild (see `Weights.favoriteFingerprint`'s doc comment), so a
         // favorite Photos discovers after the weights were last built — or
         // one a rescan un-favorites — needs the same rebuild trigger
         // `judgmentCount` already gives explicit choices, or it would never
@@ -797,14 +792,14 @@ actor PreferenceRanker {
     /// it from the same rows, so they hand over together.
     private func loadEntries() {
         let version = AnalysisGeneration.servingVersion(in: modelContext)
-        // Sorted by identifier so the deterministic favorite seeding never
+        // Sorted by identifier so the load order never
         // depends on SwiftData's unspecified default fetch order.
         var descriptor = FetchDescriptor<PhotoRecord>(
             predicate: #Predicate { $0.isNature && !$0.isExcluded && $0.analysisVersion == version }
         )
         descriptor.sortBy = [SortDescriptor(\.localIdentifier)]
         let records = (try? modelContext.fetch(descriptor)) ?? []
-        let minWidth = Float(Thresholds.minimumCandidatePixelWidth)
+        let minWidth = Float(Thresholds.resolutionTraitFloorWidth)
         let resolutionRange = log2(Thresholds.resolutionFullScoreWidth / minWidth)
 
         // Fetched once here, not per entry, for the same reason
@@ -879,7 +874,8 @@ actor PreferenceRanker {
         let pool = duelPool()
         guard pool.count >= 2 else { return nil }
 
-        let thresholdSquared = Thresholds.nearDuplicateDistance * Thresholds.nearDuplicateDistance
+        let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
+        let thresholdSquared = sameShotDistance * sameShotDistance
         var best: (first: Entry, second: Entry, delta: Float)?
 
         for _ in 0..<Thresholds.duelPairSamples {
@@ -1259,7 +1255,7 @@ actor PreferenceRanker {
     /// see `FeatureStore.MixSignature`), and has no independent opinion
     /// about resolution scaling to supply.
     static func traits(of record: PhotoRecord) -> TraitValues {
-        let minWidth = Float(Thresholds.minimumCandidatePixelWidth)
+        let minWidth = Float(Thresholds.resolutionTraitFloorWidth)
         let resolutionRange = log2(Thresholds.resolutionFullScoreWidth / minWidth)
         return traits(of: record, minWidth: minWidth, resolutionRange: resolutionRange)
     }
@@ -1359,6 +1355,11 @@ actor PreferenceRanker {
             )
         }
 
+        // FR-5.4: what the user has said in Photos, folded in as a trait.
+        // Refreshed on every scan, so a favorite found later counts the same
+        // as one found first.
+        traits.set(.isFavorite, record.isFavorite ? 1 : 0)
+
         traits.set(.personProminence, record.personProminence)
         traits.set(.subjectProminence, record.subjectProminence)
         traits.set(.subjectCentrality, record.subjectCentrality)
@@ -1399,37 +1400,6 @@ actor PreferenceRanker {
         guard let w = indexByKey[winnerKey], let l = indexByKey[loserKey] else { return false }
         trainingTerms.append(DuelTerm(winner: entries[w], loser: entries[l]))
         return true
-    }
-
-    /// Appends FR-5.4's favorite-seed pseudo-choices — a deterministic
-    /// sample of "some favorite beats some random non-favorite" — to
-    /// `trainingTerms`, and returns how many were appended (0 if there are
-    /// no favorites or no non-favorites to pair them against). Pure: unlike
-    /// the online SGD revision's `seedFromFavorites`, this never touches
-    /// `weights` — every term it appends is just one more summand in
-    /// `fitWeights`'s objective, down-weighted by
-    /// `Thresholds.rankerFavoriteSeedWeight` relative to a real choice.
-    @discardableResult
-    private func appendFavoriteTerms() -> Int {
-        let favorites = entries.indices.filter { entries[$0].isFavorite }
-        let others = entries.indices.filter { !entries[$0].isFavorite }
-        guard !favorites.isEmpty, !others.isEmpty else { return 0 }
-
-        // Deterministic RNG so an identical rebuild reproduces the same seeding.
-        var rng = SplitMix64(seed: Thresholds.rankerSeedRNG)
-        var pairs = 0
-        outer: for favorite in favorites.shuffled(using: &rng) {
-            for _ in 0..<Thresholds.favoriteSeedOpponents {
-                guard pairs < Thresholds.favoriteSeedMaxPairs else { break outer }
-                trainingTerms.append(DuelTerm(
-                    winner: entries[favorite],
-                    loser: entries[others.randomElement(using: &rng)!],
-                    weight: Thresholds.rankerFavoriteSeedWeight
-                ))
-                pairs += 1
-            }
-        }
-        return pairs
     }
 
     /// Appends a bad verdict's pseudo-choice term to `trainingTerms` — the
@@ -1603,7 +1573,7 @@ actor PreferenceRanker {
         let n = trainingTerms.count
 
         var prior = [Float](repeating: 0, count: dimension)
-        prior[featureDim + ScalarTrait.aesthetics.rawValue] = 1
+        for (i, weight) in Self.initialScalarWeights.enumerated() { prior[featureDim + i] = weight }
 
         var lambda = [Float](repeating: 0, count: dimension)
         for j in 0..<featureDim { lambda[j] = Thresholds.rankerFeaturePrintPenalty }
@@ -1785,36 +1755,194 @@ actor PreferenceRanker {
         return (u, iterations, f)
     }
 
-    private func rawScore(_ entry: Entry) -> Float {
-        var score = vDSP.dot(weights.feature, entry.vector)
-            + vDSP.dot(weights.scalars, entry.traits.values)
+    /// What the user has switched off (FR-11.2), resolved against this ranker's
+    /// own weight layout. Applied only where a score is *read* — never to the
+    /// fit — so a trait switched off is still learned from every duel and
+    /// switching it back on yields exactly the ranking the judgments imply
+    /// with it, as if it had never been off (FR-5.3).
+    private struct ScoringMask {
+        /// `weights.scalars` with every switched-off group's coefficients zeroed.
+        var scalars: [Float]
+        var featurePrintOn: Bool
+        /// `placeWeightKey`s of the places switched off — each silent only as
+        /// itself; the larger places around it keep counting (FR-5.14).
+        var placesOff: Set<String>
+    }
+
+    private func currentMask() -> ScoringMask {
+        let off = Adjustments.current.switchedOff
+        var scalars = weights.scalars
+        for trait in ScalarTrait.allCases where off.contains(trait.group.switchID) && trait.rawValue < scalars.count {
+            scalars[trait.rawValue] = 0
+        }
+        let placePrefix = "place:"
+        let placesOff = Set(off.filter { $0.hasPrefix(placePrefix) }.map { String($0.dropFirst(placePrefix.count)) })
+        return ScoringMask(
+            scalars: scalars,
+            featurePrintOn: !off.contains(TraitGroup.overallLook.switchID),
+            placesOff: placesOff
+        )
+    }
+
+    private func rawScore(_ entry: Entry, mask: ScoringMask) -> Float {
+        var score = vDSP.dot(mask.scalars, entry.traits.values)
+        if mask.featurePrintOn {
+            score += vDSP.dot(weights.feature, entry.vector)
+        }
         // FR-5.14: whatever this photo's five place scales are actually
         // named contribute their own learned weight (0 for a place never
         // yet judged, FR-5.2); a scale with no name at all contributes
         // nothing rather than a penalty (FR-3.8) — including `network`
         // before it's resolved, or when the network never allows it.
-        if let fine = entry.place.fine {
-            score += weights.place[Self.placeWeightKey(scale: "fine", name: fine), default: 0]
-        }
-        if let landscape = entry.place.landscape {
-            score += weights.place[Self.placeWeightKey(scale: "landscape", name: landscape), default: 0]
-        }
-        if let region = entry.place.region {
-            score += weights.place[Self.placeWeightKey(scale: "region", name: region), default: 0]
-        }
-        if let coarse = entry.place.coarse {
-            score += weights.place[Self.placeWeightKey(scale: "coarse", name: coarse), default: 0]
-        }
-        if let network = entry.place.network {
-            score += weights.place[Self.placeWeightKey(scale: "network", name: network), default: 0]
+        for (scale, name) in Self.placeNames(of: entry.place) {
+            let key = Self.placeWeightKey(scale: scale.rawValue, name: name)
+            guard !mask.placesOff.contains(key) else { continue }
+            score += weights.place[key, default: 0]
         }
         return score
     }
 
+    private static func placeNames(of place: PlaceHierarchy.ScaleKeys) -> [(PlaceScale, String)] {
+        var names: [(PlaceScale, String)] = []
+        if let fine = place.fine { names.append((.fine, fine)) }
+        if let landscape = place.landscape { names.append((.landscape, landscape)) }
+        if let region = place.region { names.append((.region, region)) }
+        if let coarse = place.coarse { names.append((.coarse, coarse)) }
+        if let network = place.network { names.append((.network, network)) }
+        return names
+    }
+
     private func recomputeScores() {
+        let mask = currentMask()
         for index in entries.indices {
-            entries[index].score = rawScore(entries[index])
+            entries[index].score = rawScore(entries[index], mask: mask)
         }
+    }
+
+    // MARK: What the ranking is made of (FR-11.2)
+
+    /// One line of the settings' list: a nameable trait, or a named place.
+    struct TraitEntry: Identifiable, Sendable, Equatable {
+        enum Kind: Sendable, Equatable { case trait, place(PlaceScale) }
+        /// The switch identity (`TraitGroup.switchID` / `PlaceScale.switchID`).
+        let id: String
+        let name: String
+        /// What kind of thing it is: a trait's own one-line description, or a
+        /// place's scale — what tells two places with one name apart.
+        let detail: String
+        let kind: Kind
+        /// Its share of what the ranking is made of right now, 0...1 — 0 when
+        /// switched off, because then it counts for nothing.
+        let share: Double
+        /// What its share would be were it switched on, so a trait the user
+        /// silenced can still be seen for what it would do.
+        let wouldShare: Double
+        /// Which way it leans, where it leans one way: "For ..." / "Against ...".
+        let lean: String?
+        let isOff: Bool
+    }
+
+    /// Every trait the ranking weighs and every place it knows by name, with
+    /// how much each currently counts in *this* user's ranking (FR-11.2).
+    ///
+    /// "How much it counts" is the spread it creates across the candidates:
+    /// the standard deviation of the entry's contribution to the raw score
+    /// over every photo currently ranked, as a share of the total over the
+    /// entries that are on. A weight alone would mislead — a large weight on a
+    /// trait that barely varies across the library moves nothing — and the
+    /// spread is the quantity that actually orders photos. The list is the
+    /// whole set, built from `ScalarTrait` and from every place name any
+    /// ranked photo carries, not from the weights the fit happens to have
+    /// stored: an entry the user's choices have not yet touched is still an
+    /// entry (with a share of 0), because "always complete" is the point.
+    func traitReport() throws -> [TraitEntry] {
+        if !isPrepared { try prepare() }
+        let off = Adjustments.current.switchedOff
+        let count = Double(max(1, entries.count))
+
+        func spread(sum: Double, sumOfSquares: Double) -> Double {
+            max(0, sumOfSquares / count - (sum / count) * (sum / count)).squareRoot()
+        }
+
+        struct Draft {
+            let id: String, name: String, detail: String
+            let kind: TraitEntry.Kind
+            let spread: Double
+            let lean: String?
+        }
+        var drafts: [Draft] = []
+
+        // The feature print: no single direction, and it is one entry.
+        var sum = 0.0, squares = 0.0
+        for entry in entries {
+            let c = Double(vDSP.dot(weights.feature, entry.vector))
+            sum += c; squares += c * c
+        }
+        drafts.append(Draft(
+            id: TraitGroup.overallLook.switchID, name: TraitGroup.overallLook.title,
+            detail: TraitGroup.overallLook.detail, kind: .trait,
+            spread: spread(sum: sum, sumOfSquares: squares), lean: nil
+        ))
+
+        for group in TraitGroup.allCases where group != .overallLook {
+            let members = ScalarTrait.allCases.filter { $0.group == group && $0.rawValue < weights.scalars.count }
+            var sum = 0.0, squares = 0.0
+            for entry in entries {
+                var c: Float = 0
+                for trait in members { c += weights.scalars[trait.rawValue] * entry.traits.values[trait.rawValue] }
+                sum += Double(c); squares += Double(c * c)
+            }
+            // A direction only for a group of one trait: a weight's sign says
+            // which way it leans only when there is a single "more" to lean to.
+            var lean: String?
+            if members.count == 1, let subject = group.leanSubject {
+                lean = Self.leanText(weight: weights.scalars[members[0].rawValue], subject: subject)
+            }
+            drafts.append(Draft(
+                id: group.switchID, name: group.title, detail: group.detail, kind: .trait,
+                spread: spread(sum: sum, sumOfSquares: squares), lean: lean
+            ))
+        }
+
+        // Places: every name any ranked photo carries, at every scale.
+        var placeSums: [String: (sum: Double, squares: Double)] = [:]
+        var placeNames: [String: (PlaceScale, String)] = [:]
+        for entry in entries {
+            for (scale, name) in Self.placeNames(of: entry.place) {
+                let key = Self.placeWeightKey(scale: scale.rawValue, name: name)
+                let w = Double(weights.place[key, default: 0])
+                placeNames[key] = (scale, name)
+                placeSums[key, default: (0, 0)].sum += w
+                placeSums[key, default: (0, 0)].squares += w * w
+            }
+        }
+        for (key, (scale, name)) in placeNames {
+            let sums = placeSums[key] ?? (0, 0)
+            drafts.append(Draft(
+                id: scale.switchID(for: name), name: name, detail: scale.title, kind: .place(scale),
+                spread: spread(sum: sums.sum, sumOfSquares: sums.squares),
+                lean: Self.leanText(weight: weights.place[key, default: 0], subject: "photos from here")
+            ))
+        }
+
+        let onTotal = drafts.filter { !off.contains($0.id) }.reduce(0) { $0 + $1.spread }
+        let wouldTotal = onTotal + drafts.filter { off.contains($0.id) }.reduce(0) { $0 + $1.spread }
+        return drafts.map { draft in
+            let isOff = off.contains(draft.id)
+            return TraitEntry(
+                id: draft.id, name: draft.name, detail: draft.detail, kind: draft.kind,
+                share: isOff || onTotal == 0 ? 0 : draft.spread / onTotal,
+                wouldShare: wouldTotal == 0 ? 0 : draft.spread / wouldTotal,
+                lean: draft.lean, isOff: isOff
+            )
+        }
+    }
+
+    /// "For ..." or "Against ..." — only where the weight is large enough to be
+    /// a lean rather than float noise around an untrained 0.
+    private static func leanText(weight: Float, subject: String) -> String? {
+        guard abs(weight) >= Thresholds.traitLeanMinimumWeight else { return nil }
+        return weight > 0 ? "For \(subject)" : "Against \(subject)"
     }
 
     // MARK: Preference-cache flush (debounced)

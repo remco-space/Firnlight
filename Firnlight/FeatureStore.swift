@@ -244,7 +244,8 @@ actor FeatureStore {
         }
         let records = fetched.sorted { rankKey($0) > rankKey($1) }
 
-        let thresholdSquared = Thresholds.nearDuplicateDistance * Thresholds.nearDuplicateDistance
+        let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
+        let thresholdSquared = sameShotDistance * sameShotDistance
         var kept: [Candidate] = []
         var keptVectors: [[Float]] = []
         var keptSignatures: [MixSignature] = []
@@ -363,6 +364,10 @@ actor FeatureStore {
             return (candidates, vectors)
         }
 
+        // The user's two variety standards (FR-11.1), read once for the pick.
+        let standards = Adjustments.current
+        let tolerance = standards.albumMixScoreTolerance
+        let similarity = standards.albumMixQualitativeSimilarityDistance
         var remaining = Array(candidates.indices)
         var selected: [Int] = []
         var selectedSignatures: [MixSignature] = []
@@ -377,12 +382,12 @@ actor FeatureStore {
                 var bandEnd = 1
                 while bandEnd < remaining.count {
                     let key = Self.candidateRankKey(candidates[remaining[bandEnd]])
-                    guard key.tier == bestKey.tier, bestKey.score - key.score <= Thresholds.albumMixScoreTolerance else { break }
+                    guard key.tier == bestKey.tier, bestKey.score - key.score <= tolerance else { break }
                     bandEnd += 1
                 }
                 winnerPosition = (0..<bandEnd).min {
-                    Self.repetitionCount(of: signatures[remaining[$0]], against: selectedSignatures)
-                        < Self.repetitionCount(of: signatures[remaining[$1]], against: selectedSignatures)
+                    Self.repetitionCount(of: signatures[remaining[$0]], against: selectedSignatures, similarity: similarity)
+                        < Self.repetitionCount(of: signatures[remaining[$1]], against: selectedSignatures, similarity: similarity)
                 }!
             }
             let index = remaining.remove(at: winnerPosition)
@@ -415,7 +420,8 @@ actor FeatureStore {
     /// season, or anything else the app weighs". Lower is more distinct.
     private static func repetitionCount(
         of signature: MixSignature,
-        against selected: [MixSignature]
+        against selected: [MixSignature],
+        similarity: Float
     ) -> Double {
         var total = 0.0
         for other in selected {
@@ -451,7 +457,7 @@ actor FeatureStore {
             }.count
             total += Double(matchingPlaceScales) / 5
             if let quarter = signature.seasonQuarter, quarter == other.seasonQuarter { total += 1 }
-            if qualitativeDistance(signature, other) < Thresholds.albumMixQualitativeSimilarityDistance {
+            if qualitativeDistance(signature, other) < similarity {
                 total += 1
             }
         }
@@ -640,7 +646,8 @@ actor FeatureStore {
         // Unscored records sort to the bottom and simply never match `guard
         // let score`, ending the walk there same as reaching `badCeiling`.
         let records = fetched.sorted { ($0.preferenceScore ?? -.greatestFiniteMagnitude) > ($1.preferenceScore ?? -.greatestFiniteMagnitude) }
-        let thresholdSquared = Thresholds.nearDuplicateDistance * Thresholds.nearDuplicateDistance
+        let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
+        let thresholdSquared = sameShotDistance * sameShotDistance
 
         var keptVectors: [[Float]] = []
         var great: [Float] = []

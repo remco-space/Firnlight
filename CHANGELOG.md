@@ -12,6 +12,33 @@ heading when that version is released (FR-10.3).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-11-27
+
+### Added
+
+- Settings now shows every line Firnlight draws about your photos — the
+  smallest photo considered, what counts as a person, a crowd, nature or a
+  flaw, what counts as the same shot, and how readily the album trades rank
+  for variety — each beside the value it ships with, and lets you move it.
+  Each change says what it will set in motion before you apply it, and one
+  command returns everything to the shipped values (FR-11.1).
+- Settings lists everything your ranking is made of — every quality, and every
+  place by name — with how much each counts for you and which way it leans,
+  ordered by name or by weight, with a switch on each and a view of only what
+  is switched off. A switched-off trait stops counting at once and comes back
+  exactly as it was when switched on (FR-11.2).
+- Your adjustments are copied off the device and restored with your
+  judgments, and starting your taste over leaves them as set (FR-7.4, FR-7.5,
+  FR-9.1). They are held ready to travel between devices with everything else
+  once iCloud can carry it.
+
+### Changed
+
+- A Photos favorite is now one of the things your ranking weighs, like the
+  time of year or the place: the app starts from "a favorite is a sign of a
+  better wallpaper", and your duels decide how much that counts, or whether
+  it counts at all (FR-5.4).
+
 ## [0.26.2] - 2026-09-27
 
 ### Fixed

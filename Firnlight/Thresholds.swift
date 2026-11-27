@@ -50,10 +50,21 @@ nonisolated enum Thresholds {
 
     // MARK: Scan (Phase 2)
 
-    /// Minimum pixel width for a wallpaper candidate. 3264 admits iPhone 5s-era
+    /// Minimum pixel width for a wallpaper candidate — the *shipped* value of
+    /// a standard the user may move (FR-11.1; read through `Adjustments`). 3264 admits iPhone 5s-era
     /// 8 MP photos (3264×2448) — older photos are rarer, so they get a learned
     /// resolution penalty in the ranker instead of a hard cut.
     static let minimumCandidatePixelWidth = 3264
+
+    /// The pixel width at which the ranker's resolution trait reads 0 — fixed,
+    /// and deliberately *not* `minimumCandidatePixelWidth` as the user has set
+    /// it (FR-11.1): a trait is on one fixed, library-independent scale so a
+    /// trained weight means the same thing for as long as it exists
+    /// (`PreferenceRanker`'s type doc), and a scale that moved with a setting
+    /// would silently rescale every learned resolution weight the moment the
+    /// user moved the bar. Equal to the shipped bar, which is where the scale
+    /// was drawn when the trait was introduced.
+    static let resolutionTraitFloorWidth = 3264
 
     /// Pixel width at which the ranker's resolution feature saturates at 1
     /// (extra pixels beyond this add no ranking benefit).
@@ -135,6 +146,12 @@ nonisolated enum Thresholds {
     /// instance mask — see `ImageAnalyzer.maskCoverage`; each recorded a
     /// different wrong number, so records carrying either must be
     /// re-measured before being weighed against a v11 one.)
+    ///
+    /// The user's own analysis standards (FR-11.1) are the other half of the
+    /// version that is not this app's code: see
+    /// `Adjustments.analysisGeneration`, which `currentAnalysisVersion` folds
+    /// in so that moving a line that decides what is set aside re-examines
+    /// exactly like a pipeline change does.
     private static let analysisLogicVersion = 11 // v11: foreground coverage counts covered pixels
 
     /// What every ranking-affecting query treats as "this build's analysis
@@ -159,7 +176,7 @@ nonisolated enum Thresholds {
     /// photos are examined re-examines nothing: already-current analysis
     /// stays current".
     static var currentAnalysisVersion: Int {
-        analysisLogicVersion + VisionRevisionFingerprint.generation
+        analysisLogicVersion + VisionRevisionFingerprint.generation + Adjustments.analysisGeneration
     }
 
     /// Records analyzed and saved per batch; a killed app loses at most one batch.
@@ -357,6 +374,10 @@ nonisolated enum Thresholds {
 
     /// Added to aestheticsScore (range -1…1) when ranking: Photos favorites are
     /// a prior for "liked" until the preference ranker takes over.
+    ///
+    /// Also the prior weight of `ScalarTrait.isFavorite` in the ranker
+    /// (FR-5.4): the same opening guess, stated once, in the two places that
+    /// order photos before and after a fit exists.
     static let favoriteRankBoost: Float = 0.3
 
     // MARK: Duel + preference ranker (Phase 5)
@@ -459,7 +480,17 @@ nonisolated enum Thresholds {
     /// `PreferenceRanker.initialScalarWeights`/0/0 rather than a sequence of
     /// steps) produces a weights file this version's fit actually
     /// converged to.
-    static let rankerAlgorithmVersion = 17 // v17: batch MAP fit replaces online SGD, favorite seed down-weighted (FR-5.2)
+    ///
+    /// v18: a Photos favorite stopped being a stack of seeded pseudo-choices
+    /// and became a trait like any other (FR-5.4, FR-5.2): `ScalarTrait
+    /// .isFavorite`, with `favoriteRankBoost` as its prior weight, so the
+    /// opening guess is still "a favorite is a sign of a better wallpaper"
+    /// but the user's duels now move that weight — to nothing, or below —
+    /// the way they move every other. The seed (and its three constants,
+    /// `favoriteSeedOpponents`, `favoriteSeedMaxPairs`,
+    /// `rankerFavoriteSeedWeight`, and the RNG that sampled it) is gone. The
+    /// trait set is one longer, so every v17 weights file is rebuilt.
+    static let rankerAlgorithmVersion = 18 // v18: favorite is a trait with a prior, not seeded pseudo-choices (FR-5.4)
 
     // MARK: Place hierarchy (FR-5.13, FR-5.14)
 
@@ -771,10 +802,6 @@ nonisolated enum Thresholds {
     /// the offline study's Swift prototype.
     static let rankerLBFGSCurvatureMinimum: Float = 1e-10
 
-    /// Fixed seed for the deterministic RNG used when seeding fresh weights from
-    /// favorites, so an identical choice history rebuilds the same ranking.
-    static let rankerSeedRNG: UInt64 = 0x616C70656E676C6F // "alpenglo"
-
     /// Without verdict calibration, duels draw from this top fraction of all
     /// candidates — wide, so "both bad" verdicts can find the quality floor.
     static let duelPoolFraction: Float = 0.75
@@ -791,32 +818,13 @@ nonisolated enum Thresholds {
     /// Random pair samples per duel; the closest-scored valid pair wins (uncertainty sampling).
     static let duelPairSamples = 32
 
-    /// Pseudo-choices per Photos favorite when seeding fresh ranker weights.
-    static let favoriteSeedOpponents = 3
-
-    /// Cap on total favorite pseudo-choices during seeding.
-    static let favoriteSeedMaxPairs = 300
-
-    /// How much one favorite pseudo-choice counts in the ranker's fit
-    /// relative to a real duel choice or bad verdict (1). A Photos favorite
-    /// is weaker evidence than a duel. It was marked for reasons other than
-    /// wallpaper fitness, and the seed's opponent is a random photo, not a
-    /// considered alternative. Up to `favoriteSeedMaxPairs` of them would
-    /// otherwise outweigh a few hundred real choices.
-    ///
-    /// Tuning history (2026-09-27, offline replay of one real library: 382
-    /// usable choices, 33 bad verdicts, 300 seed pairs; λ = 10, feature-print
-    /// scale 5). Columns: prequential accuracy / log-loss, then verdict AUC
-    /// on 86 never-dueled photos:
-    /// - 1.0 (the first batch-fit draft): 0.608 / 0.679, AUC 0.79. Worse
-    ///   log-loss than aesthetics alone (0.678).
-    /// - 0.3: 0.611 / 0.650, AUC 0.84.
-    /// - 0 (no seed): 0.581 / 0.662, AUC 0.87.
-    ///
-    /// 0.3 keeps FR-5.4's seed while letting duels outvote it. On this
-    /// library the user's favorites ran against their duel choices (AUC
-    /// 0.44 under the old ranker).
-    static let rankerFavoriteSeedWeight: Float = 0.3
+    /// The smallest learned weight the settings call a lean — "for" or
+    /// "against" (FR-11.2) — rather than an untrained coefficient still sitting
+    /// at its prior. Weights are on traits scaled 0...1, and the L2 penalty holds
+    /// an unevidenced weight within a hair of its prior, so anything this small
+    /// is the app having no opinion yet, and saying "for" about it would be
+    /// claiming one.
+    static let traitLeanMinimumWeight: Float = 0.02
 
     /// Long-edge pixel size for duel images.
     static let duelImagePixelSize = 1024
