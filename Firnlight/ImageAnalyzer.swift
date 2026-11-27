@@ -104,6 +104,9 @@ nonisolated enum ImageAnalyzer {
         // One copy of the user's standards (FR-11.1) for the whole photo, so a
         // standard moved mid-run never gives one photo two answers.
         let standards = Adjustments.current
+        let peopleLabels = standards.labels(.people)
+        let natureSceneLabels = standards.labels(.natureScene)
+        let natureObjectLabels = standards.labels(.natureObject)
 
         // 1. Aesthetics — score is kept either way; utility images exit early.
         let aesthetics = try await CalculateImageAestheticsScoresRequest().perform(on: image)
@@ -153,7 +156,7 @@ nonisolated enum ImageAnalyzer {
         // (each too weak alone) rejects together.
         let labels = try await ClassifyImageRequest().perform(on: image)
         let personLabel = labels
-            .filter { Thresholds.peopleLabels.contains($0.identifier.lowercased()) }
+            .filter { peopleLabels.contains($0.identifier.lowercased()) }
             .max { $0.confidence < $1.confidence }
         if let person = personLabel,
            person.confidence >= standards.peopleLabelConfidenceThreshold
@@ -175,9 +178,9 @@ nonisolated enum ImageAnalyzer {
         let confident = labels.filter { $0.confidence >= standards.natureConfidenceThreshold }
         let outdoorConfidence = labels
             .first { $0.identifier.lowercased() == "outdoor" }?.confidence ?? 0
-        outcome.isNature = confident.contains { Thresholds.natureSceneLabels.contains($0.identifier.lowercased()) }
+        outcome.isNature = confident.contains { natureSceneLabels.contains($0.identifier.lowercased()) }
             || (outdoorConfidence >= standards.outdoorCorroborationThreshold
-                && confident.contains { Thresholds.natureObjectLabels.contains($0.identifier.lowercased()) })
+                && confident.contains { natureObjectLabels.contains($0.identifier.lowercased()) })
         guard outcome.isNature else {
             // Debug-level so the allowlist can be tuned from real library data.
             let rejected = (confident.isEmpty

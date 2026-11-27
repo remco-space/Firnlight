@@ -817,7 +817,7 @@ actor PreferenceRanker {
         // own bundled data changing since the weights were last built (see
         // that field's doc comment). Cheap: `PlaceGazetteer.dataFingerprint`
         // is computed once and cached (`static let`), not recomputed here.
-        currentGazetteerFingerprint = PlaceGazetteer.dataFingerprint
+        currentGazetteerFingerprint = PlaceGazetteer.configurationFingerprint
         // `currentNetworkFingerprint` is the same idea for FR-5.14's fifth
         // scale — built from `records` (already fetched above, sorted by
         // `localIdentifier` for the same determinism `favoriteFingerprint`
@@ -1819,6 +1819,43 @@ actor PreferenceRanker {
         }
     }
 
+    // MARK: Photos the ranker has not scored yet
+
+    /// How photos with no cached score yet (a new scan, an edit awaiting its
+    /// rescore) are ordered among themselves — below every scored photo, by
+    /// the same two traits the opening ranking is made of: Apple's quality
+    /// rating and whether the photo is a Photos favorite (FR-5.4).
+    ///
+    /// Read from the weights the ranker last saved, not from a constant:
+    /// what a favorite counts for is the user's duels' to decide, "or whether
+    /// it counts at all" (FR-5.4), and a trait the user switched off counts
+    /// for nothing (FR-11.2) — in this order as in every other. With no saved
+    /// weights (nothing judged, or the file is from another version) it is
+    /// the prior, which is exactly the opening guess.
+    struct UnscoredOrder: Sendable {
+        let aesthetics: Float
+        let favorite: Float
+
+        func key(aesthetics score: Float, isFavorite: Bool) -> Float {
+            aesthetics * score + (isFavorite ? favorite : 0)
+        }
+    }
+
+    nonisolated static func unscoredOrder() -> UnscoredOrder {
+        var scalars = Self.initialScalarWeights
+        if let data = try? Data(contentsOf: weightsFileURL),
+           let stored = try? JSONDecoder().decode(Weights.self, from: data),
+           stored.algorithmVersion == Thresholds.rankerAlgorithmVersion,
+           stored.scalars.count == ScalarTrait.allCases.count {
+            scalars = stored.scalars
+        }
+        let off = Adjustments.current.switchedOff
+        return UnscoredOrder(
+            aesthetics: off.contains(TraitGroup.aesthetics.switchID) ? 0 : scalars[ScalarTrait.aesthetics.rawValue],
+            favorite: off.contains(TraitGroup.favorite.switchID) ? 0 : scalars[ScalarTrait.isFavorite.rawValue]
+        )
+    }
+
     // MARK: What the ranking is made of (FR-11.2)
 
     /// One line of the settings' list: a nameable trait, or a named place.
@@ -1922,6 +1959,22 @@ actor PreferenceRanker {
                 id: scale.switchID(for: name), name: name, detail: scale.title, kind: .place(scale),
                 spread: spread(sum: sums.sum, sumOfSquares: sums.squares),
                 lean: Self.leanText(weight: weights.place[key, default: 0], subject: "photos from here")
+            ))
+        }
+
+        // A switch the user turned off stays an entry whether or not any ranked
+        // photo carries it any more — a place whose photos were ignored,
+        // re-examined away or deleted would otherwise vanish from the list and
+        // from the off count, leaving it switched off with no way to see it
+        // (FR-11.2: "always see which traits are off").
+        let listed = Set(drafts.map(\.id))
+        let placePrefix = "place:"
+        for id in off where !listed.contains(id) && id.hasPrefix(placePrefix) {
+            let parts = id.dropFirst(placePrefix.count).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, let scale = PlaceScale(rawValue: String(parts[0])) else { continue }
+            drafts.append(Draft(
+                id: id, name: String(parts[1]), detail: scale.title, kind: .place(scale),
+                spread: 0, lean: nil
             ))
         }
 

@@ -1137,4 +1137,53 @@ nonisolated enum Thresholds {
     /// glass glyph stays — see those call sites for why the two are kept
     /// separate rather than drawing the glass itself this large.
     static let minimumTouchTarget: CGFloat = 44
+
+    // MARK: How far each of the user's standards may be moved (FR-11.1)
+    //
+    // Each standard the settings offer (`Standard`) is moved on a slider across
+    // one of these ranges, in these steps. The *shipped* value of every one is
+    // the constant documented above; the range is where the control may take
+    // it, chosen to be wide enough to disagree with the shipped line in either
+    // direction and narrow enough that no setting can switch its own rule off
+    // by accident — a person-detection bar of 0% would set aside every photo
+    // with a figure in it, a smallest-photo bar of 0 px would admit thumbnails.
+    // Ranges are unverified against real libraries beyond that reasoning; widen
+    // one when a user's library genuinely needs the room. Each slider's grid is
+    // anchored at its shipped value (`Standard.sliderRange`), so a range's end
+    // is the nearest grid point inside it, not necessarily the number below.
+
+    /// Slider step for a width in pixels.
+    static let adjustablePixelStep: Double = 100
+    /// Slider step for a count (faces, photos).
+    static let adjustableCountStep: Double = 1
+    /// Slider step for a confidence, share, score or distance on a 0…1-ish scale.
+    static let adjustableFractionStep: Double = 0.01
+    /// Slider step for a distance in degrees of latitude/longitude.
+    static let adjustableDegreeStep: Double = 0.1
+
+    static let adjustableMinimumWidthRange: ClosedRange<Double> = 1000...8000
+    static let adjustablePersonSizeRange: ClosedRange<Double> = 0.02...0.6
+    static let adjustableCrowdSizeRange: ClosedRange<Double> = 2...20
+    static let adjustablePersonConfidenceRange: ClosedRange<Double> = 0.05...0.95
+    static let adjustablePeopleLabelConfidenceRange: ClosedRange<Double> = 0.3...0.99
+    static let adjustablePeopleLabelCorroboratedRange: ClosedRange<Double> = 0.1...0.9
+    static let adjustableBodyCorroborationRange: ClosedRange<Double> = 0.02...0.6
+    static let adjustableNatureConfidenceRange: ClosedRange<Double> = 0.1...0.9
+    static let adjustableOutdoorCorroborationRange: ClosedRange<Double> = 0.05...0.9
+    /// Apple's aesthetics score runs -1...1; the flaw bar may sit anywhere in
+    /// its lower half, up to "nothing is set aside as flawed".
+    static let adjustableFlawQualityRange: ClosedRange<Double> = (-1)...0
+    static let adjustableSmudgeConfidenceRange: ClosedRange<Double> = 0.3...0.99
+    static let adjustableSameShotDistanceRange: ClosedRange<Double> = 0.1...1.5
+    static let adjustableVarietyToleranceRange: ClosedRange<Double> = 0...1
+    static let adjustableVarietySimilarityRange: ClosedRange<Double> = 0.01...0.5
+    /// Degrees: from "the next town over" to a few hundred kilometres.
+    static let adjustablePlaceTownDistanceRange: ClosedRange<Double> = 0.1...3
+    static let adjustablePlaceLandscapeDistanceRange: ClosedRange<Double> = 0.5...10
+    static let adjustablePlaceRegionDistanceRange: ClosedRange<Double> = 1...20
+    static let adjustableOrderingWindowRange: ClosedRange<Double> = 1...20
+
+    /// Kilometres per degree of latitude — only to say a distance in degrees in
+    /// kilometres as well, which is the unit a person has a feel for.
+    static let kilometresPerDegree = 111.0
 }

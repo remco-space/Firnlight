@@ -12,8 +12,6 @@ heading when that version is released (FR-10.3).
 
 ## [Unreleased]
 
-## [0.27.0] - 2026-11-27
-
 ### Added
 
 - Settings now shows every line Firnlight draws about your photos — the
@@ -21,7 +19,10 @@ heading when that version is released (FR-10.3).
   flaw, what counts as the same shot, and how readily the album trades rank
   for variety — each beside the value it ships with, and lets you move it.
   Each change says what it will set in motion before you apply it, and one
-  command returns everything to the shipped values (FR-11.1).
+  command returns everything to the shipped values (FR-11.1). The same page
+  covers which labels read as people, as nature or a cityscape, and as a
+  flower or plant, how far a photo may lie from a town, landscape or region
+  to count as in it, and how far apart the album keeps alike photos.
 - Settings lists everything your ranking is made of — every quality, and every
   place by name — with how much each counts for you and which way it leans,
   ordered by name or by weight, with a switch on each and a view of only what

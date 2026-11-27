@@ -84,6 +84,7 @@ final class LibraryCatchUp {
     /// variety standard — does not walk the library for nothing.
     private var observedMinimumWidth = Adjustments.current.minimumPixelWidth
     private var observedAnalysisGeneration = Adjustments.analysisGeneration
+    private var observedPlaceFingerprint = Adjustments.placeFingerprint
     private var adjustmentsObserver: (any NSObjectProtocol)?
 
     /// Starts watching the library and catches up with it now. Safe to call
@@ -119,6 +120,7 @@ final class LibraryCatchUp {
         }
         observedMinimumWidth = Adjustments.current.minimumPixelWidth
         observedAnalysisGeneration = Adjustments.analysisGeneration
+        observedPlaceFingerprint = Adjustments.placeFingerprint
         request(afterSettling: false)
     }
 
@@ -132,9 +134,12 @@ final class LibraryCatchUp {
     private func adjustmentsDidChange() {
         let width = Adjustments.current.minimumPixelWidth
         let generation = Adjustments.analysisGeneration
-        guard width != observedMinimumWidth || generation != observedAnalysisGeneration else { return }
+        let places = Adjustments.placeFingerprint
+        guard width != observedMinimumWidth || generation != observedAnalysisGeneration
+            || places != observedPlaceFingerprint else { return }
         observedMinimumWidth = width
         observedAnalysisGeneration = generation
+        observedPlaceFingerprint = places
         request(afterSettling: false)
     }
 

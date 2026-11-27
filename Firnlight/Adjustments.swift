@@ -3,22 +3,25 @@ import Foundation
 import SwiftData
 import os
 
-/// A line the app draws about photos, in the user's own terms (FR-11.1).
+/// A numeric line the app draws about photos, in the user's own terms (FR-11.1).
 ///
 /// The *shipped* value of every case is the constant `Thresholds` holds, with
-/// its rationale and tuning history; nothing here restates a number. What this
-/// type adds is what the settings need to show it honestly: how to say the
-/// value in words, how far it may sensibly be moved, and what moving it sets in
-/// motion (`Consequence`) — FR-8.13's "before the act".
+/// its rationale and tuning history; nothing here restates a number, and the
+/// range each may be moved across lives there too (`Thresholds.adjustable…`).
+/// What this type adds is what the settings need to show it honestly: how to
+/// say the value in words, and what moving it sets in motion (`Consequence`) —
+/// FR-8.13's "before the act". The lines that are *sets of labels* rather than
+/// numbers are `LabelSet`.
 ///
 /// The set is deliberately the lines that decide something *about a photo*:
 /// what is considered (FR-2.1), what is set aside (FR-3.1), what counts as the
-/// same shot (FR-4.2), how readily the album trades rank for variety (FR-6.1).
-/// What governs how the app works rather than what it decides about photos —
-/// pace, battery and network care, the interface, how it learns, the desktop
-/// shape — is not here, by FR-11.1's own exclusion. A new line the app draws
-/// is a new case: adding one here is what makes it appear in Settings, which is
-/// the only place FR-11.1 allows it to live.
+/// same shot (FR-4.2), where a photo is said to be (FR-5.14), how readily the
+/// album trades rank for variety and how it is ordered (FR-6.1, FR-6.2). What
+/// governs how the app works rather than what it decides about photos — pace,
+/// battery and network care, the interface, how it learns, the desktop shape —
+/// is not here, by FR-11.1's own exclusion. A new line the app draws is a new
+/// case: adding one here is what makes it appear in Settings, which is the only
+/// place FR-11.1 allows it to live.
 ///
 /// Raw values are persisted (`AdjustmentRecord.key`) and travel between
 /// devices (FR-9.1), so cases may be added but a raw value is never renamed.
@@ -38,9 +41,14 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
     case smudgeConfidence
     // What counts as the same shot (FR-4.2)
     case sameShotDistance
-    // How the album trades rank for variety (FR-6.1)
+    // Where a photo is said to be (FR-5.14)
+    case placeTownDistance
+    case placeLandscapeDistance
+    case placeRegionDistance
+    // How the album trades rank for variety, and is ordered (FR-6.1, FR-6.2)
     case varietyTolerance
     case varietySimilarity
+    case orderingWindow
 
     var id: String { rawValue }
 
@@ -51,6 +59,10 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         /// Only how photos are ordered, grouped or picked: live, at once, in
         /// the grid and duels; the album at the next sync (FR-6.10).
         case reorder
+        /// Where every located photo is said to be is worked out again, from
+        /// the app's own map data and with no photo re-examined; the ranking
+        /// follows once that is done.
+        case reresolve
         /// Which photos the library admits: the library is looked over again
         /// and photos that now qualify are examined.
         case refind
@@ -59,10 +71,25 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         case reexamine
 
         static func < (lhs: Consequence, rhs: Consequence) -> Bool { lhs.rawValue < rhs.rawValue }
+
+        /// What applying a change with this consequence sets in motion, said
+        /// to the user before they commit to it (FR-11.1, FR-8.13).
+        var explanation: String {
+            switch self {
+            case .reexamine:
+                "Firnlight will re-examine your whole library in the background. Until it has caught up it keeps showing what it already has, nothing you have judged is touched, and the album follows at your next sync."
+            case .refind:
+                "Firnlight will look over your library again to admit or drop photos at the new size, and examine any it newly admits. Nothing you have judged is touched, and the album follows at your next sync."
+            case .reresolve:
+                "Firnlight will work out again where each of your located photos is, from its own map data, without re-examining any photo. The ranking follows when that is done, and the album at your next sync."
+            case .reorder:
+                "The grid, the duels and the Export preview change at once. The album follows at your next sync."
+            }
+        }
     }
 
     enum Section: Int, CaseIterable, Identifiable, Sendable {
-        case considered, setAside, sameShot, variety
+        case considered, setAside, sameShot, places, variety
         var id: Int { rawValue }
 
         var title: String {
@@ -70,6 +97,7 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
             case .considered: "What counts as a candidate"
             case .setAside: "What is set aside"
             case .sameShot: "What counts as the same shot"
+            case .places: "How far a photo may lie from a place"
             case .variety: "How the album trades rank for variety"
             }
         }
@@ -82,14 +110,16 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
              .peopleLabelCorroborated, .bodyCorroboration, .natureConfidence,
              .outdoorCorroboration, .flawQuality, .smudgeConfidence: .setAside
         case .sameShotDistance: .sameShot
-        case .varietyTolerance, .varietySimilarity: .variety
+        case .placeTownDistance, .placeLandscapeDistance, .placeRegionDistance: .places
+        case .varietyTolerance, .varietySimilarity, .orderingWindow: .variety
         }
     }
 
     var consequence: Consequence {
         switch self {
         case .minimumWidth: .refind
-        case .sameShotDistance, .varietyTolerance, .varietySimilarity: .reorder
+        case .placeTownDistance, .placeLandscapeDistance, .placeRegionDistance: .reresolve
+        case .sameShotDistance, .varietyTolerance, .varietySimilarity, .orderingWindow: .reorder
         default: .reexamine
         }
     }
@@ -109,46 +139,69 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         case .flawQuality: Double(Thresholds.severelyFlawedAestheticsScore)
         case .smudgeConfidence: Double(Thresholds.lensSmudgeConfidenceThreshold)
         case .sameShotDistance: Double(Thresholds.nearDuplicateDistance)
+        case .placeTownDistance: Thresholds.placeGazetteerMaxDistanceDegrees
+        case .placeLandscapeDistance: Thresholds.landscapeGazetteerMaxDistanceDegrees
+        case .placeRegionDistance: Thresholds.regionGazetteerMaxDistanceDegrees
         case .varietyTolerance: Double(Thresholds.albumMixScoreTolerance)
         case .varietySimilarity: Double(Thresholds.albumMixQualitativeSimilarityDistance)
+        case .orderingWindow: Double(Thresholds.albumDiversityWindow)
         }
     }
 
-    /// How far the control may be moved. Wide enough to disagree with the
-    /// shipped line in either direction, narrow enough that no setting can
-    /// switch its own rule off by accident (a bar of 0 or 100% is not a line).
+    /// How far the control may be moved — `Thresholds`' own range.
     var range: ClosedRange<Double> {
         switch self {
-        case .minimumWidth: 1000...8000
-        case .personSize: 0.02...0.6
-        case .crowdSize: 2...20
-        case .personConfidence: 0.05...0.95
-        case .peopleLabelConfidence: 0.3...0.99
-        case .peopleLabelCorroborated: 0.1...0.9
-        case .bodyCorroboration: 0.02...0.6
-        case .natureConfidence: 0.1...0.9
-        case .outdoorCorroboration: 0.05...0.9
-        case .flawQuality: (-1)...0
-        case .smudgeConfidence: 0.3...0.99
-        case .sameShotDistance: 0.1...1.5
-        case .varietyTolerance: 0...1
-        case .varietySimilarity: 0.01...0.5
+        case .minimumWidth: Thresholds.adjustableMinimumWidthRange
+        case .personSize: Thresholds.adjustablePersonSizeRange
+        case .crowdSize: Thresholds.adjustableCrowdSizeRange
+        case .personConfidence: Thresholds.adjustablePersonConfidenceRange
+        case .peopleLabelConfidence: Thresholds.adjustablePeopleLabelConfidenceRange
+        case .peopleLabelCorroborated: Thresholds.adjustablePeopleLabelCorroboratedRange
+        case .bodyCorroboration: Thresholds.adjustableBodyCorroborationRange
+        case .natureConfidence: Thresholds.adjustableNatureConfidenceRange
+        case .outdoorCorroboration: Thresholds.adjustableOutdoorCorroborationRange
+        case .flawQuality: Thresholds.adjustableFlawQualityRange
+        case .smudgeConfidence: Thresholds.adjustableSmudgeConfidenceRange
+        case .sameShotDistance: Thresholds.adjustableSameShotDistanceRange
+        case .placeTownDistance: Thresholds.adjustablePlaceTownDistanceRange
+        case .placeLandscapeDistance: Thresholds.adjustablePlaceLandscapeDistanceRange
+        case .placeRegionDistance: Thresholds.adjustablePlaceRegionDistanceRange
+        case .varietyTolerance: Thresholds.adjustableVarietyToleranceRange
+        case .varietySimilarity: Thresholds.adjustableVarietySimilarityRange
+        case .orderingWindow: Thresholds.adjustableOrderingWindowRange
         }
     }
 
     var step: Double {
         switch self {
-        case .minimumWidth: 100
-        case .crowdSize: 1
-        default: 0.01
+        case .minimumWidth: Thresholds.adjustablePixelStep
+        case .crowdSize, .orderingWindow: Thresholds.adjustableCountStep
+        case .placeTownDistance, .placeLandscapeDistance, .placeRegionDistance: Thresholds.adjustableDegreeStep
+        default: Thresholds.adjustableFractionStep
         }
     }
 
-    /// Snapped to the step so a value restored from another build, or one
-    /// dragged between marks, is always one the control can show.
+    /// The range the control actually spans: `range` trimmed to the grid whose
+    /// origin is the *shipped* value. A grid anchored anywhere else cannot
+    /// land on the shipped value (3,264 px is not a multiple of 100 from
+    /// 1,000), and a control that cannot return to the shipped value cannot
+    /// show that a standard no longer differs from it (FR-11.1).
+    var sliderRange: ClosedRange<Double> {
+        let low = shipped + ((range.lowerBound - shipped) / step).rounded(.up) * step
+        let high = shipped + ((range.upperBound - shipped) / step).rounded(.down) * step
+        return low...high
+    }
+
+    /// Puts any number on the control's grid, with the shipped value — and
+    /// only it — returned *exactly*. Every comparison in the app between a
+    /// standard's value and its shipped value therefore compares like with
+    /// like: a value dragged back onto the shipped mark is bit-for-bit the
+    /// shipped value, never a Double that merely prints like it.
     func clamped(_ value: Double) -> Double {
-        let snapped = (value / step).rounded() * step
-        return min(max(snapped, range.lowerBound), range.upperBound)
+        let steps = ((value - shipped) / step).rounded()
+        guard steps != 0 else { return shipped }
+        let snapped = shipped + steps * step
+        return min(max(snapped, sliderRange.lowerBound), sliderRange.upperBound)
     }
 
     var title: String {
@@ -165,8 +218,12 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         case .flawQuality: "How poor a photo may be"
         case .smudgeConfidence: "How sure a lens smudge must be"
         case .sameShotDistance: "How alike two photos must look"
+        case .placeTownDistance: "Town or park"
+        case .placeLandscapeDistance: "Landscape"
+        case .placeRegionDistance: "Region"
         case .varietyTolerance: "How much rank the album gives up for variety"
         case .varietySimilarity: "How alike two photos must be to repeat each other"
+        case .orderingWindow: "How many photos apart alike photos are kept"
         }
     }
 
@@ -197,10 +254,18 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
             "How certain the detector must be of a finger or smudge on the lens to set a photo aside. Higher sets aside fewer."
         case .sameShotDistance:
             "Photos that look less different than this are collapsed into one shot, keeping the best. Lower collapses only near-identical retakes; higher folds in similar scenes."
+        case .placeTownDistance:
+            "A photo taken farther than this from the nearest known town or park is not counted as being at one. Higher names a town for photos taken further out."
+        case .placeLandscapeDistance:
+            "A photo taken farther than this from the nearest known landscape — a range of hills, a forest, a valley — is not counted as being in it. Higher stretches each landscape."
+        case .placeRegionDistance:
+            "A photo taken farther than this from a region’s own boundary is not counted as being in it. Higher stretches each region over coasts and borders."
         case .varietyTolerance:
             "How far below the best remaining photo the album may reach to pick something unlike what it already holds. 0 is strictly by rank; higher gives variety more room."
         case .varietySimilarity:
             "How alike two photos must be, in every way the app weighs, for the album to count the second as a repeat. Higher counts more photos as repeats."
+        case .orderingWindow:
+            "When the album is put in order, each photo is kept as different as possible from this many photos before it. Higher spreads alike photos further apart."
         }
     }
 
@@ -223,8 +288,57 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
             value.formatted(.number.precision(.fractionLength(2))) + " apart"
         case .varietyTolerance:
             value.formatted(.number.precision(.fractionLength(2))) + " score points"
+        case .placeTownDistance, .placeLandscapeDistance, .placeRegionDistance:
+            "within about \(Int((value * Thresholds.kilometresPerDegree).rounded()).formatted()) km"
+        case .orderingWindow:
+            "\(Int(value)) photos"
         }
     }
+}
+
+/// A set of labels the app decides something about photos by (FR-11.1): which
+/// of Vision's scene and object labels read as people, as nature or a
+/// cityscape, and as a flower or plant that needs outdoor corroboration.
+///
+/// The shipped membership is the `Thresholds` set. The user's changes are
+/// stored as per-label overrides — "in" or "out" — rather than as a replaced
+/// set, so a label Apple adds later takes the shipped answer and a user who
+/// only removed one label has not frozen the rest.
+nonisolated enum LabelSet: String, CaseIterable, Identifiable, Sendable {
+    case people
+    case natureScene
+    case natureObject
+
+    var id: String { rawValue }
+
+    var shipped: Set<String> {
+        switch self {
+        case .people: Thresholds.peopleLabels
+        case .natureScene: Thresholds.natureSceneLabels
+        case .natureObject: Thresholds.natureObjectLabels
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .people: "What reads as people"
+        case .natureScene: "What reads as nature or a cityscape"
+        case .natureObject: "What reads as a flower or plant"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .people:
+            "A scene Vision labels with any of these counts toward setting the photo aside as a photo of people."
+        case .natureScene:
+            "A scene Vision labels with any of these, confidently enough, is kept as nature or a cityscape."
+        case .natureObject:
+            "A flower or plant counts as nature only when the photo also reads as outdoors; otherwise it is a still life. These are the labels treated that way."
+        }
+    }
+
+    var consequence: Standard.Consequence { .reexamine }
 }
 
 /// Everything the user has adjusted, as a value anyone may read from anywhere.
@@ -235,6 +349,9 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
 nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
     /// `Standard.rawValue` → the user's value. Absent means "as shipped".
     var values: [String: Double] = [:]
+    /// `"<LabelSet.rawValue>:<label>"` → whether the label is in the set, for
+    /// every label the user moved off its shipped membership.
+    var labelOverrides: [String: Bool] = [:]
     /// Switch identifiers (see `Adjustments.switchKey`) the user turned off.
     var switchedOff: Set<String> = []
 
@@ -246,8 +363,25 @@ nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
         value(standard) != standard.shipped
     }
 
-    var differsAnywhere: Bool {
-        !switchedOff.isEmpty || Standard.allCases.contains(where: differsFromShipped)
+    /// The set's membership as the user has left it.
+    func labels(_ set: LabelSet) -> Set<String> {
+        var members = set.shipped
+        let prefix = set.rawValue + ":"
+        for (key, isIn) in labelOverrides where key.hasPrefix(prefix) {
+            let label = String(key.dropFirst(prefix.count))
+            if isIn { members.insert(label) } else { members.remove(label) }
+        }
+        return members
+    }
+
+    func differsFromShipped(_ set: LabelSet) -> Bool { labels(set) != set.shipped }
+
+    /// Whether any standard or label set is off its shipped value — what the
+    /// "return every standard" command has to undo. Switches are not
+    /// standards and are not counted.
+    var standardsDifferAnywhere: Bool {
+        Standard.allCases.contains { differsFromShipped($0) }
+            || LabelSet.allCases.contains { differsFromShipped($0) }
     }
 
     func isOff(_ switchID: String) -> Bool { switchedOff.contains(switchID) }
@@ -265,8 +399,12 @@ nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
     var severelyFlawedAestheticsScore: Float { Float(value(.flawQuality)) }
     var lensSmudgeConfidenceThreshold: Float { Float(value(.smudgeConfidence)) }
     var nearDuplicateDistance: Float { Float(value(.sameShotDistance)) }
+    var placeTownDistanceDegrees: Double { value(.placeTownDistance) }
+    var placeLandscapeDistanceDegrees: Double { value(.placeLandscapeDistance) }
+    var placeRegionDistanceDegrees: Double { value(.placeRegionDistance) }
     var albumMixScoreTolerance: Float { Float(value(.varietyTolerance)) }
     var albumMixQualitativeSimilarityDistance: Float { Float(value(.varietySimilarity)) }
+    var albumDiversityWindow: Int { Int(value(.orderingWindow)) }
 }
 
 /// The user's adjustments (section 11): where they live, how they are read, and
@@ -279,7 +417,8 @@ nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
 /// store — and none of them should wait on a database to ask a number.
 ///
 /// **Writing.** `apply` upserts one `AdjustmentRecord` per changed key (latest
-/// write wins, see that type), rebuilds the snapshot, and posts `didChange`.
+/// write wins, see that type), rebuilds the snapshot, and posts `didChange` —
+/// on the main thread, because its observers are views.
 ///
 /// **Carrying a change out** (FR-11.1, "as FR-5.2 requires of any such
 /// change"): the standards that change what the app *made of* a photo are
@@ -288,10 +427,12 @@ nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
 /// existing machinery does the rest: records behind the version are re-examined
 /// in the background, the app keeps serving the previous generation until the
 /// new one is at least as complete (`AnalysisGeneration`), and no judgment is
-/// touched. A standard that only changes grouping or picking needs none of that
-/// and takes effect on the next ranked read; one that changes which photos the
-/// library admits is picked up by the scan the change triggers
-/// (`LibraryCatchUp`).
+/// touched. The place distances are folded into `placeFingerprint`, which
+/// joins the gazetteer's own data fingerprint, so changing them re-resolves
+/// every located photo's places the way new map data does. A standard that
+/// only changes grouping or picking needs none of that and takes effect on the
+/// next ranked read; one that changes which photos the library admits is
+/// picked up by the scan the change triggers (`LibraryCatchUp`).
 ///
 /// The generation is *derived from the effective values*, not bumped by the
 /// call that changed them: `refreshAnalysisGeneration` compares a fingerprint
@@ -302,8 +443,13 @@ nonisolated struct AdjustmentSnapshot: Sendable, Equatable {
 nonisolated enum Adjustments {
     private static let log = Logger(subsystem: "space.remco.Firnlight", category: "Adjustments")
 
-    /// Posted (from any thread) after the snapshot changed.
+    /// Posted after the snapshot changed — always on the main thread, because
+    /// every observer is a view or a main-actor model.
     static let didChange = Notification.Name("space.remco.Firnlight.adjustmentsDidChange")
+
+    private static func announce() {
+        Task { @MainActor in NotificationCenter.default.post(name: didChange, object: nil) }
+    }
 
     private static let state = OSAllocatedUnfairLock(initialState: AdjustmentSnapshot())
 
@@ -313,11 +459,14 @@ nonisolated enum Adjustments {
 
     private static let standardPrefix = "standard."
     private static let switchPrefix = "off."
+    private static let labelPrefix = "label."
 
     static func standardKey(_ standard: Standard) -> String { standardPrefix + standard.rawValue }
 
-    /// `switchID` is `TraitSwitch.id` — `trait:<group>` or `place:<scale>:<name>`.
+    /// `switchID` is `TraitGroup.switchID` or `PlaceScale.switchID(for:)`.
     static func switchKey(_ switchID: String) -> String { switchPrefix + switchID }
+
+    static func labelKey(_ set: LabelSet, _ label: String) -> String { "\(labelPrefix)\(set.rawValue):\(label)" }
 
     // MARK: Loading
 
@@ -331,7 +480,7 @@ nonisolated enum Adjustments {
             return held != snapshot
         }
         refreshAnalysisGeneration(for: snapshot)
-        if changed { NotificationCenter.default.post(name: didChange, object: nil) }
+        if changed { announce() }
     }
 
     private static func snapshot(from records: [AdjustmentRecord]) -> AdjustmentSnapshot {
@@ -347,6 +496,8 @@ nonisolated enum Adjustments {
                 snapshot.values[String(key.dropFirst(standardPrefix.count))] = record.value
             } else if key.hasPrefix(switchPrefix) {
                 snapshot.switchedOff.insert(String(key.dropFirst(switchPrefix.count)))
+            } else if key.hasPrefix(labelPrefix) {
+                snapshot.labelOverrides[String(key.dropFirst(labelPrefix.count))] = record.value != 0
             }
         }
         return snapshot
@@ -392,16 +543,18 @@ nonisolated enum Adjustments {
         guard after != before else { return }
         state.withLock { $0 = after }
         refreshAnalysisGeneration(for: after)
-        log.info("Adjustments changed: \(after.values.count) standards moved, \(after.switchedOff.count) switched off")
-        NotificationCenter.default.post(name: didChange, object: nil)
+        log.info("Adjustments changed: \(after.values.count) standards moved, \(after.labelOverrides.count) labels moved, \(after.switchedOff.count) switched off")
+        announce()
     }
 
-    /// FR-11.1's one command: every standard, and every switch, back to shipped.
+    /// FR-11.1's one command: every standard and every label set back to its
+    /// shipped value. The switches of FR-11.2 are not standards and stay as
+    /// the user set them — the command's name states its act (FR-8.13).
     @concurrent
     static func returnAllToShipped(container: ModelContainer) async throws {
         let snapshot = current
         let edits = snapshot.values.keys.map { Edit(key: standardPrefix + $0, value: nil) }
-            + snapshot.switchedOff.map { Edit(key: switchKey($0), value: nil) }
+            + snapshot.labelOverrides.keys.map { Edit(key: labelPrefix + $0, value: nil) }
         try await apply(edits, container: container)
     }
 
@@ -418,12 +571,26 @@ nonisolated enum Adjustments {
     /// alter how photos are examined re-examines nothing).
     static var analysisGeneration: Int { UserDefaults.standard.integer(forKey: generationKey) }
 
-    /// The effective values of the standards that change what the app makes of
-    /// a photo. Not the stored rows: a value moved and moved back is the same
-    /// examination, and a standard set to its own shipped value is no change.
+    /// The effective values of the standards and label sets that change what
+    /// the app makes of a photo. Not the stored rows: a value moved and moved
+    /// back is the same examination, and a standard set to its own shipped
+    /// value is no change.
     private static func analysisFingerprint(_ snapshot: AdjustmentSnapshot) -> String {
-        Standard.allCases
+        let numbers = Standard.allCases
             .filter { $0.consequence == .reexamine }
+            .map { "\($0.rawValue)=\(snapshot.value($0))" }
+        let labels = LabelSet.allCases
+            .filter { snapshot.differsFromShipped($0) }
+            .map { "\($0.rawValue)=" + snapshot.labels($0).sorted().joined(separator: ",") }
+        return (numbers + labels).joined(separator: "|")
+    }
+
+    /// The effective place distances, which `PlaceGazetteer.configurationFingerprint`
+    /// joins to the data fingerprint so a change re-resolves every located photo.
+    static var placeFingerprint: String {
+        let snapshot = current
+        return Standard.allCases
+            .filter { $0.consequence == .reresolve }
             .map { "\($0.rawValue)=\(snapshot.value($0))" }
             .joined(separator: "|")
     }

@@ -221,6 +221,17 @@ nonisolated enum PlaceGazetteer {
         return String(hash, radix: 16)
     }()
 
+    /// What `LibraryScanner` and `PreferenceRanker` compare to notice that the
+    /// answers this file gives have changed: the bundled data
+    /// (`dataFingerprint`) *and* the user's own distance limits (FR-11.1) —
+    /// moving how far a photo may lie from a place changes which place it is
+    /// said to be in exactly as new map data would, and must re-resolve every
+    /// located photo the same way. Cheap: the data hash is cached; the
+    /// distances are three numbers.
+    static var configurationFingerprint: String {
+        dataFingerprint + "|" + Adjustments.placeFingerprint
+    }
+
     /// Forces every table above (and `dataFingerprint`) to load off the main
     /// actor. `LibraryScanner.computeGazetteerKeys`, the actual per-record
     /// point-in-polygon/nearest-point work, is itself `@concurrent` and so
@@ -343,7 +354,7 @@ nonisolated enum PlaceGazetteer {
     /// alike", both, not either/or).
     static func landscape(latitude: Double, longitude: Double) -> String? {
         pointInFeatures(naturalRegions, latitude: latitude, longitude: longitude)
-            ?? nearest(latitude: latitude, longitude: longitude, in: landscapePoints, maxDistanceDegrees: Thresholds.landscapeGazetteerMaxDistanceDegrees).map(key(for:))
+            ?? nearest(latitude: latitude, longitude: longitude, in: landscapePoints, maxDistanceDegrees: Adjustments.current.placeLandscapeDistanceDegrees).map(key(for:))
     }
 
     /// FR-5.14's region scale — the political counterpart `landscape` never
@@ -359,13 +370,13 @@ nonisolated enum PlaceGazetteer {
     /// identically regardless of which one answers.
     static func region(latitude: Double, longitude: Double) -> String? {
         pointInFeatures(regionFeatures.polygons, latitude: latitude, longitude: longitude)
-            ?? nearest(latitude: latitude, longitude: longitude, in: regionFeatures.points, maxDistanceDegrees: Thresholds.regionGazetteerMaxDistanceDegrees).map(key(for:))
+            ?? nearest(latitude: latitude, longitude: longitude, in: regionFeatures.points, maxDistanceDegrees: Adjustments.current.placeRegionDistanceDegrees).map(key(for:))
     }
 
     /// FR-5.14's fine scale — "a town or park", searched together as one
     /// scale within `Thresholds.placeGazetteerMaxDistanceDegrees`.
     static func town(latitude: Double, longitude: Double) -> String? {
-        nearest(latitude: latitude, longitude: longitude, in: townsAndParks, maxDistanceDegrees: Thresholds.placeGazetteerMaxDistanceDegrees).map(key(for:))
+        nearest(latitude: latitude, longitude: longitude, in: townsAndParks, maxDistanceDegrees: Adjustments.current.placeTownDistanceDegrees).map(key(for:))
     }
 
     // MARK: Geometry

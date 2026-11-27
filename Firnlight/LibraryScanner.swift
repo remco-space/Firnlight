@@ -653,7 +653,7 @@ final class LibraryScanner {
     private static func consumeGazetteerDataChanged() -> Bool {
         let defaults = UserDefaults.standard
         let key = "space.remco.Firnlight.placeGazetteerFingerprint.baseline"
-        let observed = PlaceGazetteer.dataFingerprint
+        let observed = PlaceGazetteer.configurationFingerprint
         guard let baseline = defaults.string(forKey: key) else {
             defaults.set(observed, forKey: key)
             return false

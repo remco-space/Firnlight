@@ -235,11 +235,12 @@ actor FeatureStore {
         // scores are unbounded and the prior is 0–1, so the two scales must
         // never interleave. Unscored records are short-lived: analysis
         // completion triggers a ranker rescore (AnalysisModel).
+        let unscored = PreferenceRanker.unscoredOrder()
         func rankKey(_ record: PhotoRecord) -> (Int, Float) {
             if let score = record.preferenceScore {
                 (1, score)
             } else {
-                (0, record.aestheticsScore + (record.isFavorite ? Thresholds.favoriteRankBoost : 0))
+                (0, unscored.key(aesthetics: record.aestheticsScore, isFavorite: record.isFavorite))
             }
         }
         let records = fetched.sorted { rankKey($0) > rankKey($1) }
@@ -367,6 +368,7 @@ actor FeatureStore {
         // The user's two variety standards (FR-11.1), read once for the pick.
         let standards = Adjustments.current
         let tolerance = standards.albumMixScoreTolerance
+        let unscored = PreferenceRanker.unscoredOrder()
         let similarity = standards.albumMixQualitativeSimilarityDistance
         var remaining = Array(candidates.indices)
         var selected: [Int] = []
@@ -378,10 +380,10 @@ actor FeatureStore {
             if selected.isEmpty {
                 winnerPosition = 0
             } else {
-                let bestKey = Self.candidateRankKey(candidates[remaining[0]])
+                let bestKey = Self.candidateRankKey(candidates[remaining[0]], unscored: unscored)
                 var bandEnd = 1
                 while bandEnd < remaining.count {
-                    let key = Self.candidateRankKey(candidates[remaining[bandEnd]])
+                    let key = Self.candidateRankKey(candidates[remaining[bandEnd]], unscored: unscored)
                     guard key.tier == bestKey.tier, bestKey.score - key.score <= tolerance else { break }
                     bandEnd += 1
                 }
@@ -405,11 +407,11 @@ actor FeatureStore {
     /// scored one (tier 1): the two scales aren't comparable (see
     /// `rankedCore`'s own doc comment), so `selectDiverseMix` compares tiers
     /// before scores, exactly like `rankedCore`'s sort already does.
-    private static func candidateRankKey(_ candidate: Candidate) -> (tier: Int, score: Float) {
+    private static func candidateRankKey(_ candidate: Candidate, unscored: PreferenceRanker.UnscoredOrder) -> (tier: Int, score: Float) {
         if let score = candidate.preferenceScore {
             (1, score)
         } else {
-            (0, candidate.aestheticsScore + (candidate.isFavorite ? Thresholds.favoriteRankBoost : 0))
+            (0, unscored.key(aesthetics: candidate.aestheticsScore, isFavorite: candidate.isFavorite))
         }
     }
 
@@ -488,12 +490,13 @@ actor FeatureStore {
     /// `albumDiversityWindow` placed photos is largest.
     private func diversityOrdered(_ candidates: [Candidate], vectors: [[Float]]) -> [Candidate] {
         guard candidates.count > 2 else { return candidates }
+        let window = Adjustments.current.albumDiversityWindow // FR-11.1
 
         var remaining = Array(candidates.indices.dropFirst())
         var order = [candidates.indices.first!]
 
         while !remaining.isEmpty {
-            let recent = order.suffix(Thresholds.albumDiversityWindow)
+            let recent = order.suffix(window)
             var bestPosition = 0
             var bestSeparation = -Float.greatestFiniteMagnitude
             for (position, index) in remaining.enumerated() {
