@@ -660,7 +660,11 @@ The app has three tabs matching the three stages of the journey:
   (FR-6.1) — the app's settings show that standard in the user's own terms,
   beside the value the app ships with, and let the user change it. The
   standards are deliberately not enumerated here: a line the app draws about
-  photos and does not show there is a defect. What governs how the app works
+  photos and does not show there is a defect. A rule this brief itself sets
+  about photos — that a candidate is wide, that a screenshot is set aside —
+  is not a line of the app's own and stays as the brief sets it; where the
+  app decides how such a rule applies by a standard of its own, that
+  standard is a line. What governs how the app works
   rather than what it decides about photos — its pace, its care for battery
   and network (FR-3.6, FR-3.7, FR-5.13), the shape of its interface (FR-8.1),
   how it learns from the user's choices (FR-5.2) — is not offered; nor is
