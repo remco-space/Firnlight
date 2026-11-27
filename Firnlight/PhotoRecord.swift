@@ -89,6 +89,18 @@ final class PhotoRecord {
     /// the four fields above cannot.
     var gazetteerResolved: Bool = false
 
+    /// The gazetteer configuration these four names were resolved under — the
+    /// bundled data's fingerprint and the user's place distances, as
+    /// `LibraryScanner.gazetteerConfiguration` composes them. Stamped on the
+    /// record itself so that re-resolving after a change *resumes*: a scan
+    /// interrupted halfway has stamped the records it reached, and the next one
+    /// does only the rest (FR-7.1), instead of marking the whole library stale
+    /// again and starting over. Nil on a record resolved before this existed —
+    /// read as the configuration that was then in force
+    /// (`LibraryScanner.legacyGazetteerConfiguration`), so an upgrade that
+    /// changed nothing re-resolves nothing (FR-5.2).
+    var gazetteerConfiguration: String?
+
     /// FR-5.14's fifth scale — "where the network allows, the app also
     /// learns what Apple's maps call the place... and that name counts as
     /// one more of the places the photo is known by." Composed by

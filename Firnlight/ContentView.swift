@@ -840,7 +840,7 @@ private struct LibraryStatusView: View {
             // FR-8.12: a removal the scan held back says so. "Removed 0" alone
             // would read as a library with nothing to remove.
             if let warning = scanner.warning {
-                Label("Nothing was removed", systemImage: "exclamationmark.triangle")
+                Label("Some photos were kept", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .font(.callout.weight(.semibold))
                 Text(warning)

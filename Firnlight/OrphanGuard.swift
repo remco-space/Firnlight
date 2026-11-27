@@ -29,8 +29,8 @@ import Foundation
 /// - The second read is compared with the first. A library whose size changes
 ///   between two reads ten seconds apart is not a library the scan can reason
 ///   about, so nothing is removed this time (`readsDisagree`).
-/// - A library that reads empty twice while the app holds records is treated as
-///   unavailable, not as deleted (`libraryReadsEmpty`) — an emptied library and
+/// - A library whose second read is empty while the app holds records is
+///   treated as unavailable, not as deleted (`libraryReadsEmpty`) — an emptied library and
 ///   a library the process cannot see look the same from here, and only one of
 ///   them is recoverable.
 ///
@@ -41,13 +41,13 @@ import Foundation
 /// Pure and `nonisolated` so the decision can be exercised without Photos.
 nonisolated enum OrphanGuard {
     enum Hold: Equatable {
-        /// Both reads returned no photos while records exist.
+        /// The second read — the one taken after the pause — returned no photos
+        /// while records exist. (The first read may have too, or may have seen
+        /// part of a library the second finds empty; either way the library
+        /// cannot be seen.)
         case libraryReadsEmpty
         /// The two reads returned different libraries.
         case readsDisagree
-        /// Many records now read as no longer being candidates although the
-        /// user's smallest-photo standard did not move.
-        case reclassifiedWithoutCause
     }
 
     enum Decision: Equatable {
@@ -77,20 +77,28 @@ nonisolated enum OrphanGuard {
         guard orphanCount > 0 else { return .proceed }
         guard firstTotal == 0 || isSignificant(count: orphanCount, of: recordCount) else { return .proceed }
         guard let secondTotal else { return .recheck }
-        if firstTotal == 0 && secondTotal == 0 { return .hold(.libraryReadsEmpty) }
         if secondTotal == 0 { return .hold(.libraryReadsEmpty) }
-        let tolerance = max(
-            Thresholds.scanReadAgreementMinimum,
-            Int(Thresholds.scanReadAgreementFraction * Double(max(firstTotal, secondTotal)))
-        )
-        return abs(firstTotal - secondTotal) > tolerance ? .hold(.readsDisagree) : .proceed
+        return readsAgree(first: firstTotal, second: secondTotal) ? .proceed : .hold(.readsDisagree)
     }
 
-    /// Records whose photo is still there but no longer reads as a candidate.
-    /// Edits and a raised smallest-photo standard are the two real causes; a
-    /// removal this large with the standard unmoved is not an edit.
-    static func decideReclassification(recordCount: Int, count: Int, standardMoved: Bool) -> Decision {
-        guard isSignificant(count: count, of: recordCount), !standardMoved else { return .proceed }
-        return .hold(.reclassifiedWithoutCause)
+    /// Whether two reads of the library, taken a pause apart, describe the same
+    /// library: within `Thresholds.scanReadAgreementMinimum` assets or
+    /// `scanReadAgreementFraction` of the larger. A scan whose reads disagree
+    /// examined a library that was not holding still, and what it counted is
+    /// not an answer.
+    static func readsAgree(first: Int, second: Int) -> Bool {
+        let tolerance = max(
+            Thresholds.scanReadAgreementMinimum,
+            Int(Thresholds.scanReadAgreementFraction * Double(max(first, second)))
+        )
+        return abs(first - second) <= tolerance
+    }
+
+    /// Whether this many records, whose photos are still in the library but no
+    /// longer read as candidates, should be kept. Edits and a raised
+    /// smallest-photo standard are the two real causes; a removal this large
+    /// with the standard unmoved is neither.
+    static func reclassificationIsUnexplained(recordCount: Int, count: Int, standardMoved: Bool) -> Bool {
+        isSignificant(count: count, of: recordCount) && !standardMoved
     }
 }

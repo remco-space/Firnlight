@@ -463,13 +463,6 @@ nonisolated enum Adjustments {
 
     static var current: AdjustmentSnapshot { state.withLock { $0 } }
 
-    private static let loadFailureState = OSAllocatedUnfairLock<String?>(initialState: nil)
-
-    /// Why the user's adjustments could not be read, if they could not — nil
-    /// when the snapshot is what the store holds. A scan does not run while
-    /// this is set (`LibraryScanner`).
-    static var loadFailure: String? { loadFailureState.withLock { $0 } }
-
     // MARK: Keys
 
     private static let standardPrefix = "standard."
@@ -487,29 +480,24 @@ nonisolated enum Adjustments {
 
     /// Rebuilds the snapshot from the store. Called when the container opens
     /// and after anything that wrote records behind `apply`'s back (a restore).
-    static func load(from context: ModelContext) {
-        let records: [AdjustmentRecord]
-        do {
-            records = try context.fetch(FetchDescriptor<AdjustmentRecord>())
-            loadFailureState.withLock { $0 = nil }
-        } catch {
-            // Not "no adjustments": treating a failed read as an empty one
-            // would run the whole app on the shipped lines after the user moved
-            // them — and a scan on those lines can delete records the user's
-            // lines keep. The held snapshot stays, the failure is recorded for
-            // whoever must not proceed without the truth (`loadFailure`), and
-            // the scan says so (FR-8.12).
-            loadFailureState.withLock { $0 = error.localizedDescription }
-            log.error("Adjustments could not be read: \(error.localizedDescription, privacy: .public)")
-            announce()
-            return
-        }
+    ///
+    /// **Throws.** A failed read is not "no adjustments": taking it for one
+    /// would run the analysis, the ranker, the album and the scan on the
+    /// shipped lines after the user moved them, with nothing on screen saying
+    /// so — and a scan on those lines can delete records the user's lines keep.
+    /// At launch the error stops the app opening (`JudgmentStore.makeContainer`,
+    /// which the app already answers with `StoreUnavailableView`: it says what
+    /// happened and that nothing was changed); after a restore it is the
+    /// restore's own reported failure.
+    static func load(from context: ModelContext) throws {
+        let records = try context.fetch(FetchDescriptor<AdjustmentRecord>())
         let snapshot = snapshot(from: records)
         let changed = state.withLock { held -> Bool in
             defer { held = snapshot }
             return held != snapshot
         }
-        refreshAnalysisGeneration(for: snapshot)
+        try loadAnalysisState(from: context)
+        try refreshAnalysisGeneration(for: snapshot, in: context)
         if changed { announce() }
     }
 
@@ -572,7 +560,7 @@ nonisolated enum Adjustments {
         let after = snapshot(from: try context.fetch(FetchDescriptor<AdjustmentRecord>()))
         guard after != before else { return }
         state.withLock { $0 = after }
-        refreshAnalysisGeneration(for: after)
+        try refreshAnalysisGeneration(for: after, in: context)
         log.info("Adjustments changed: \(after.values.count) standards moved, \(after.labelOverrides.count) labels moved, \(after.switchedOff.count) switched off")
         announce()
     }
@@ -590,16 +578,43 @@ nonisolated enum Adjustments {
 
     // MARK: Analysis generation
 
-    private static let generationKey = "space.remco.Firnlight.adjustments.analysisGeneration"
-    private static let fingerprintKey = "space.remco.Firnlight.adjustments.analysisFingerprint"
-    private static let generationLock = OSAllocatedUnfairLock()
+    /// Where an earlier build of this branch kept the generation and the
+    /// fingerprint, read once to seed the store row (`loadAnalysisState`).
+    private static let legacyGenerationKey = "space.remco.Firnlight.adjustments.analysisGeneration"
+    private static let legacyFingerprintKey = "space.remco.Firnlight.adjustments.analysisFingerprint"
+
+    private struct AnalysisState {
+        var generation = 0
+        var fingerprint: String?
+    }
+    private static let analysisState = OSAllocatedUnfairLock(initialState: AnalysisState())
 
     /// How many times the user's analysis standards have changed on this
     /// device — folded into `Thresholds.currentAnalysisVersion`. 0 until they
     /// first change, so an app whose user has never adjusted anything has the
     /// same version it had before this existed (FR-5.2: a change that doesn't
-    /// alter how photos are examined re-examines nothing).
-    static var analysisGeneration: Int { AppDefaults.store.integer(forKey: generationKey) }
+    /// alter how photos are examined re-examines nothing). Read from memory;
+    /// the truth is `AnalysisStateRecord`, in the same store as the records the
+    /// version describes.
+    static var analysisGeneration: Int { analysisState.withLock { $0.generation } }
+
+    /// Reads the generation from the local store into memory, seeding the row
+    /// (from preferences, if an earlier build left it there) when there is none.
+    private static func loadAnalysisState(from context: ModelContext) throws {
+        if let row = try context.fetch(FetchDescriptor<AnalysisStateRecord>()).first {
+            let stored = AnalysisState(generation: row.generation, fingerprint: row.fingerprint)
+            analysisState.withLock { $0 = stored }
+            return
+        }
+        let defaults = AppDefaults.store
+        let seeded = AnalysisState(
+            generation: defaults.integer(forKey: legacyGenerationKey),
+            fingerprint: defaults.string(forKey: legacyFingerprintKey)
+        )
+        context.insert(AnalysisStateRecord(generation: seeded.generation, fingerprint: seeded.fingerprint))
+        try context.save()
+        analysisState.withLock { $0 = seeded }
+    }
 
     /// The effective values of the standards and label sets that change what
     /// the app makes of a photo. Not the stored rows: a value moved and moved
@@ -630,18 +645,23 @@ nonisolated enum Adjustments {
             .joined(separator: "|")
     }
 
-    private static func refreshAnalysisGeneration(for snapshot: AdjustmentSnapshot) {
-        generationLock.withLock {
-            let defaults = AppDefaults.store
-            let now = analysisFingerprint(snapshot)
-            // No record of what was last acted on means the shipped values were.
-            let last = defaults.string(forKey: fingerprintKey)
-                ?? analysisFingerprint(AdjustmentSnapshot())
-            guard now != last else { return }
-            defaults.set(defaults.integer(forKey: generationKey) + 1, forKey: generationKey)
-            defaults.set(now, forKey: fingerprintKey)
-            log.info("Analysis standards changed; the library will be re-examined")
+    private static func refreshAnalysisGeneration(for snapshot: AdjustmentSnapshot, in context: ModelContext) throws {
+        let now = analysisFingerprint(snapshot)
+        let held = analysisState.withLock { $0 }
+        // No record of what was last acted on means the shipped values were.
+        let last = held.fingerprint ?? analysisFingerprint(AdjustmentSnapshot())
+        guard now != last else { return }
+        let next = AnalysisState(generation: held.generation + 1, fingerprint: now)
+        // Written to the store first: memory moves only once the truth has.
+        if let row = try context.fetch(FetchDescriptor<AnalysisStateRecord>()).first {
+            row.generation = next.generation
+            row.fingerprint = next.fingerprint
+        } else {
+            context.insert(AnalysisStateRecord(generation: next.generation, fingerprint: next.fingerprint))
         }
+        try context.save()
+        analysisState.withLock { $0 = next }
+        log.info("Analysis standards changed; the library will be re-examined")
     }
 
     // MARK: Carrying between devices (FR-7.4, FR-9.1)

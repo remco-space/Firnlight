@@ -32,7 +32,7 @@ nonisolated enum JudgmentStore {
     /// Every model the app persists. The container is built from the union;
     /// each configuration below then claims a disjoint subset.
     private static var fullSchema: Schema {
-        Schema([PhotoRecord.self, PlaceNameRecord.self, ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self])
+        Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self, ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self])
     }
 
     /// The shape `default.store` was written in before the judgments split —
@@ -59,7 +59,7 @@ nonisolated enum JudgmentStore {
             return try ModelContainer(
                 for: fullSchema,
                 configurations: [
-                    ModelConfiguration("default", schema: Schema([PhotoRecord.self, PlaceNameRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+                    ModelConfiguration("default", schema: Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
                     ModelConfiguration("Judgments", schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
                 ]
             )
@@ -72,7 +72,7 @@ nonisolated enum JudgmentStore {
             // category `PhotoRecord.featurePrint` already is (see its own
             // doc comment) — so it belongs beside `PhotoRecord`, never in the
             // judgments store.
-            schema: Schema([PhotoRecord.self, PlaceNameRecord.self]),
+            schema: Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self]),
             url: localStoreURL,
             cloudKitDatabase: .none
         )
@@ -87,7 +87,7 @@ nonisolated enum JudgmentStore {
         // the ranker and the album from wherever they run, so they are loaded
         // into `Adjustments.current` the moment the store opens — before any
         // of those can ask.
-        Adjustments.load(from: ModelContext(container))
+        try Adjustments.load(from: ModelContext(container))
         return container
     }
 

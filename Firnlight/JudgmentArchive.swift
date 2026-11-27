@@ -339,7 +339,7 @@ nonisolated enum JudgmentArchive {
             // The restored words become the app's current ones: what the
             // pipeline reads, and — if an analysis standard moved — what
             // re-examines the library, exactly as a change made here would.
-            Adjustments.load(from: context)
+            try Adjustments.load(from: context)
         }
         log.info("Restored \(summary.choices) choices, \(summary.verdicts) verdicts, \(summary.ignores) ignores, \(summary.corrections) corrections applied (\(summary.skipped) already here), standard adopted: \(summary.standardAdopted), \(summary.adjustments) adjustments")
         return summary

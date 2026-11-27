@@ -41,9 +41,17 @@ heading when that version is released (FR-10.3).
   confirmed on a second look that must agree with the first, photos Photos
   has not finished describing are left alone, and a removal the scan holds
   back is said on the Library tab instead of passing as "removed 0". The
-  place re-resolution that follows an upgrade or a changed place distance is
-  resumed if interrupted, and an upgrade no longer triggers one when nothing
-  changed (FR-2.6, FR-5.2, FR-7.1, FR-8.12).
+  place re-resolution that follows an upgrade or a changed place distance
+  resumes where it stopped if interrupted, and an upgrade no longer triggers
+  one when nothing changed. A scan whose two reads of the library disagree
+  reports that instead of a result, and a burst of photos reading as edited is
+  confirmed before the library's analysis is reset (FR-2.4, FR-2.5, FR-2.6,
+  FR-5.2, FR-7.1, FR-8.12).
+- How many times your photo standards have changed what Firnlight makes of a
+  photo is now kept with the analysis it describes, so losing Firnlight's
+  preferences can no longer empty the grid until everything is re-examined
+  (FR-5.2). If your adjustments cannot be read, Firnlight says so and does not
+  open, instead of quietly running on the shipped standards (FR-8.12).
 - Previews and other tooling that launch the app's own executable no longer
   touch your stores, your preferences, the ranker's saved weights, or the
   network.

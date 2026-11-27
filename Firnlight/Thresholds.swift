@@ -100,7 +100,7 @@ nonisolated enum Thresholds {
     /// from the one observed failure (an empty read in a process launched by
     /// Xcode's preview machinery), not a measurement; lengthen it if a recheck
     /// is ever seen to fail the same way.
-    static let scanMassRemovalRecheckDelay: Duration = .seconds(10)
+    static let scanRemovalRecheckDelay: Duration = .seconds(10)
 
     /// Assets examined between progress updates and cooperative yields during a scan.
     static let scanProgressStride = 256
