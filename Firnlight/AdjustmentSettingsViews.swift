@@ -102,13 +102,14 @@ struct StandardsSettingsView: View {
                     Text(consequence.explanation)
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Button("Apply \(changeCount == 1 ? "Change" : "\(changeCount) Changes")") { apply() }
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(isWorking)
-                        Button("Discard") { drafts = [:]; labelDrafts = [:] }
-                            .disabled(isWorking)
-                    }
+                    // Two rows, not two buttons in one row: a Form row with two
+                    // buttons in it fires the row's first action whichever is
+                    // pressed — Discard was observed applying the change.
+                    Button("Apply \(changeCount == 1 ? "Change" : "\(changeCount) Changes")") { apply() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isWorking)
+                    Button("Discard", role: .destructive) { drafts = [:]; labelDrafts = [:] }
+                        .disabled(isWorking)
                 }
                 if let failure {
                     Text(failure)
@@ -333,9 +334,15 @@ private struct LabelPicker: View {
     var body: some View {
         NavigationStack {
             List(matches, id: \.self) { label in
-                Button(LabelSet.displayName(label)) {
+                Button {
                     onPick(label)
                     dismiss()
+                } label: {
+                    HStack {
+                        Text(LabelSet.displayName(label))
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -602,10 +609,10 @@ private struct TraitRow: View {
                 Text(entry.detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                HStack(spacing: 6) {
+                // One line each, so a long lean never wraps beside the share.
+                VStack(alignment: .leading, spacing: 0) {
                     Text(countsText)
                     if let lean = entry.lean, !entry.isOff {
-                        Text("·")
                         Text(lean)
                     }
                 }
