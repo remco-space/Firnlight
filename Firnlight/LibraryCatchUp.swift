@@ -90,6 +90,9 @@ final class LibraryCatchUp {
     /// Starts watching the library and catches up with it now. Safe to call
     /// repeatedly — the watcher is registered once.
     func begin(context: ModelContext, authorization: PhotoLibraryAuthorization) {
+        // A preview host is not a user's session: no scan, no analysis (see
+        // `PreviewIsolation`).
+        guard !PreviewIsolation.isActive else { return }
         self.context = context
         self.authorization = authorization
         if watcher == nil {

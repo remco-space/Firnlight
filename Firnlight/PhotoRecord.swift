@@ -63,9 +63,10 @@ final class PhotoRecord {
     /// coordinate that essentially never changes. `LibraryScanner` computes
     /// these whenever it (re)assigns `latitude`/`longitude`, the same
     /// re-sync-on-change treatment `cameraHeading` and the rest already get,
-    /// and also whenever `PlaceGazetteer.dataFingerprint` no longer matches
-    /// the fingerprint the last scan resolved against (the gazetteer's own
-    /// data changed underneath an unchanged coordinate).
+    /// and also whenever the gazetteer's data (`PlaceGazetteer.dataFingerprint`)
+    /// or the user's place distances (`Adjustments.placeFingerprint`, FR-11.1)
+    /// no longer match what the last scan resolved against (what the
+    /// gazetteer answers changed underneath an unchanged coordinate).
     /// `gazetteerLandscape` is FR-5.14's natural scale ("a landscape or
     /// mountain range... known down to the landscapes people name
     /// locally") and `gazetteerRegion` is its political counterpart — both
@@ -81,7 +82,7 @@ final class PhotoRecord {
     var gazetteerCountry: String?
     /// True once the four fields above have been computed for this
     /// record's current `latitude`/`longitude` against the gazetteer data's
-    /// current `PlaceGazetteer.dataFingerprint` (even if all four came back
+    /// current data and the user's place distances (even if all four came back
     /// nil) — distinguishes "the gazetteer genuinely has nothing here" from
     /// "this record predates the field, or the gazetteer data has since
     /// changed, and hasn't been looked at yet", which a plain nil check on

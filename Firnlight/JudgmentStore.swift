@@ -53,6 +53,17 @@ nonisolated enum JudgmentStore {
 
     /// The container every view and actor shares.
     static func makeContainer() throws -> ModelContainer {
+        // An Xcode preview host shares the app's bundle identifier and so its
+        // stores; it gets throwaway ones instead (see `PreviewIsolation`).
+        if PreviewIsolation.isActive {
+            return try ModelContainer(
+                for: fullSchema,
+                configurations: [
+                    ModelConfiguration("default", schema: Schema([PhotoRecord.self, PlaceNameRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+                    ModelConfiguration("Judgments", schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+                ]
+            )
+        }
         migrateLegacyJudgmentsIfNeeded()
 
         let local = ModelConfiguration(

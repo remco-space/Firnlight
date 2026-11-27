@@ -243,7 +243,16 @@ actor FeatureStore {
                 (0, unscored.key(aesthetics: record.aestheticsScore, isFavorite: record.isFavorite))
             }
         }
-        let records = fetched.sorted { rankKey($0) > rankKey($1) }
+        // Ties — every unscored photo when the user has switched Apple's rating
+        // off and no favorite weight is learned yet, say — end on the photo's
+        // device-independent key, so the same library, judgments and
+        // adjustments always give the same order (FR-5.2), not whichever order
+        // the store happened to return.
+        let records = fetched.sorted {
+            let lhs = rankKey($0), rhs = rankKey($1)
+            if lhs != rhs { return lhs > rhs }
+            return $0.judgmentKey != $1.judgmentKey ? $0.judgmentKey < $1.judgmentKey : $0.localIdentifier < $1.localIdentifier
+        }
 
         let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
         let thresholdSquared = sameShotDistance * sameShotDistance

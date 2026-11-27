@@ -256,6 +256,7 @@ private struct LabelSetEditor: View {
     let isIn: (String) -> Bool
     let setIn: (String, Bool) -> Void
     let staged: [String: Bool]
+    @State private var isPicking = false
 
     /// Shipped, applied and staged labels together, so a label the user just
     /// switched out stays on screen to be switched back before applying.
@@ -292,7 +293,7 @@ private struct LabelSetEditor: View {
             ForEach(labels, id: \.self) { label in
                 Toggle(isOn: Binding(get: { isIn(label) }, set: { setIn(label, $0) })) {
                     HStack {
-                        Text(label)
+                        Text(LabelSet.displayName(label))
                         if !set.shipped.contains(label) {
                             Text("added")
                                 .font(.caption)
@@ -303,13 +304,60 @@ private struct LabelSetEditor: View {
             }
             let addable = classifierLabels.filter { !labels.contains($0) }
             if !addable.isEmpty {
-                Menu("Add a Label…") {
-                    ForEach(addable, id: \.self) { label in
-                        Button(label) { setIn(label, true) }
+                Button("Add a Label…") { isPicking = true }
+                    .sheet(isPresented: $isPicking) {
+                        LabelPicker(set: set, candidates: addable) { setIn($0, true) }
                     }
+            }
+        }
+    }
+}
+
+/// Choosing one more label for a set from everything Vision can name: a
+/// searchable list in words, since there are over a thousand and a menu of
+/// them is not something a person can read.
+private struct LabelPicker: View {
+    let set: LabelSet
+    let candidates: [String]
+    let onPick: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var matches: [String] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return candidates }
+        return candidates.filter { LabelSet.displayName($0).localizedStandardContains(needle) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(matches, id: \.self) { label in
+                Button(LabelSet.displayName(label)) {
+                    onPick(label)
+                    dismiss()
+                }
+                .buttonStyle(.plain)
+            }
+            .overlay {
+                if matches.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .searchable(text: $query, prompt: "Search labels")
+            .navigationTitle(set.title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
                 }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 360, minHeight: 420)
+        #endif
     }
 }
 
@@ -320,9 +368,12 @@ private struct LabelSetEditor: View {
 /// of `Adjustments.didChange`; this is only the part that has to happen in
 /// the ranker.
 enum AdjustmentEffects {
+    /// Re-reads the ranking and tells every ranked view. `ranker` lets a caller
+    /// that already holds a prepared one reuse it — preparing a ranker reads
+    /// the whole library.
     @MainActor
-    static func carryOut(container: ModelContainer) async throws {
-        try await PreferenceRanker(modelContainer: container).reload()
+    static func carryOut(container: ModelContainer, using ranker: PreferenceRanker? = nil) async throws {
+        try await (ranker ?? PreferenceRanker(modelContainer: container)).reload()
         RankingClock.shared.bump()
     }
 }
@@ -350,10 +401,29 @@ struct TraitsSettingsView: View {
         var id: String { rawValue }
     }
 
-    @State private var entries: [PreferenceRanker.TraitEntry] = []
-    /// The ids shown, in order — computed on a user act, not on every reload.
+    /// The last report of every entry shown or ever shown since the list was
+    /// last put in order — the rows' source. Refreshed in place on every read;
+    /// an entry that has dropped out of the report (its place no longer on any
+    /// ranked photo) keeps its last numbers until the user's next act, rather
+    /// than vanishing under the pointer.
+    @State private var known: [String: PreferenceRanker.TraitEntry] = [:]
+    /// The ids shown, in order — fixed on a user act; entries that appear
+    /// later are appended (FR-11.2 "growing as … the library do") and never
+    /// reorder what is there (FR-8.7).
     @State private var visibleIDs: [String] = []
     @State private var hasLoaded = false
+    /// Switches pressed whose result the ranking has not yet confirmed, by
+    /// entry id → whether the user turned it *off*. The control shows the
+    /// user's press at once (FR-8.1); the ranking catches up behind it.
+    @State private var pendingOff: [String: Bool] = [:]
+    /// Set by a user act that should re-put the list in order on the next read.
+    @State private var resortOnNextRead = false
+    /// The ranking version this view's own change produced, so the read that
+    /// follows it does not redo the reload the change already did.
+    @State private var ownVersion = -1
+    /// One ranker for the life of the view: preparing one reads the whole
+    /// library, and every read and every switch would otherwise do it again.
+    @State private var ranker: PreferenceRanker?
     /// Why the last read of the ranking failed. The rows already shown stay:
     /// a failure is said beside them, never in their place (FR-8.12).
     @State private var loadError: String?
@@ -362,40 +432,37 @@ struct TraitsSettingsView: View {
     @State private var order: Order = .counts
     @State private var onlyOff = false
 
-    private var entryByID: [String: PreferenceRanker.TraitEntry] {
-        Dictionary(entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    /// An entry as the user sees it: the ranking's, with any unconfirmed press
+    /// applied.
+    private func shownEntry(_ id: String) -> PreferenceRanker.TraitEntry? {
+        guard let entry = known[id] else { return nil }
+        if let off = pendingOff[id], off != entry.isOff { return entry.switched(off: off) }
+        return entry
     }
 
-    private var shown: [PreferenceRanker.TraitEntry] {
-        let byID = entryByID
-        return visibleIDs.compactMap { byID[$0] }
-    }
+    private var shown: [PreferenceRanker.TraitEntry] { visibleIDs.compactMap(shownEntry) }
 
-    private var offCount: Int { entries.filter(\.isOff).count }
+    private var offCount: Int { known.keys.compactMap(shownEntry).filter(\.isOff).count }
 
-    /// Fixes which rows are shown and in what order, from the entries as they
-    /// are now. Called only on a user act. Every sort ends in the id, so rows
-    /// that tie on everything a person can see still have one order.
-    private func resort() {
-        let visible = entries.filter { !onlyOff || $0.isOff }
-        let sorted: [PreferenceRanker.TraitEntry]
-        switch order {
-        case .name:
-            sorted = visible.sorted {
-                let byName = $0.name.localizedStandardCompare($1.name)
-                if byName != .orderedSame { return byName == .orderedAscending }
-                return $0.detail != $1.detail ? $0.detail < $1.detail : $0.id < $1.id
-            }
-        case .counts:
-            sorted = visible.sorted {
+    private func sorted(_ entries: [PreferenceRanker.TraitEntry], by order: Order) -> [PreferenceRanker.TraitEntry] {
+        // Every sort ends in the id, so rows that tie on everything a person
+        // can see still have one order.
+        entries.sorted {
+            if order == .counts {
                 if $0.share != $1.share { return $0.share > $1.share }
                 if $0.wouldShare != $1.wouldShare { return $0.wouldShare > $1.wouldShare }
-                let byName = $0.name.localizedStandardCompare($1.name)
-                if byName != .orderedSame { return byName == .orderedAscending }
-                return $0.detail != $1.detail ? $0.detail < $1.detail : $0.id < $1.id
             }
+            let byName = $0.name.localizedStandardCompare($1.name)
+            if byName != .orderedSame { return byName == .orderedAscending }
+            return $0.detail != $1.detail ? $0.detail < $1.detail : $0.id < $1.id
         }
-        visibleIDs = sorted.map(\.id)
+    }
+
+    /// Fixes which rows are shown and in what order, from the entries as they
+    /// are now. Called only on a user act.
+    private func resort() {
+        let visible = known.keys.compactMap(shownEntry).filter { !onlyOff || $0.isOff }
+        visibleIDs = sorted(visible, by: order).map(\.id)
     }
 
     var body: some View {
@@ -418,7 +485,9 @@ struct TraitsSettingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !hasLoaded && loadError == nil {
+                    // FR-8.7: only when the wait is long enough to notice.
                     ProgressView("Reading your ranking…")
+                        .shownWhileWaiting()
                 } else if shown.isEmpty {
                     Text(onlyOff ? "Nothing is switched off." : "Nothing to show yet.")
                         .foregroundStyle(.secondary)
@@ -442,31 +511,69 @@ struct TraitsSettingsView: View {
         .task(id: RankingClock.shared.version) { await load() }
     }
 
-    /// Reads the ranking. Re-sorts only the first time (opening the list is
-    /// the user's act); later reads refresh each row's numbers in place.
-    private func load(resortAfter: Bool = false) async {
+    private func currentRanker() -> PreferenceRanker {
+        if let ranker { return ranker }
+        let made = PreferenceRanker(modelContainer: modelContext.container)
+        ranker = made
+        return made
+    }
+
+    /// Reads the ranking into `known`. The first read (opening the list) and a
+    /// read after the user's own switch put the rows in order; any other read
+    /// refreshes numbers in place and appends rows that are new.
+    private func load() async {
         do {
-            entries = try await PreferenceRanker(modelContainer: modelContext.container).traitReport()
+            let ranker = currentRanker()
+            // The reload the user's own change already did is not repeated.
+            if RankingClock.shared.version != ownVersion { try await ranker.reload() }
+            let fresh = try await ranker.traitReport()
             loadError = nil
-            if !hasLoaded || resortAfter { resort() }
-            hasLoaded = true
+            merge(fresh)
         } catch {
             loadError = error.localizedDescription
         }
     }
 
+    private func merge(_ fresh: [PreferenceRanker.TraitEntry]) {
+        let freshByID = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let reorder = !hasLoaded || resortOnNextRead
+        let arrivals = fresh.filter { known[$0.id] == nil }
+
+        if reorder {
+            known = freshByID
+        } else {
+            for (id, entry) in freshByID { known[id] = entry }
+        }
+        hasLoaded = true
+        resortOnNextRead = false
+        // A press is confirmed once the ranking says what the press asked.
+        for (id, off) in pendingOff where freshByID[id]?.isOff == off { pendingOff[id] = nil }
+
+        if reorder {
+            resort()
+        } else if !arrivals.isEmpty {
+            // New to the list: appended after what is there, never inserted
+            // among it.
+            let wanted = arrivals.filter { !onlyOff || $0.isOff }
+            visibleIDs += sorted(wanted, by: order).map(\.id)
+        }
+    }
+
     private func setSwitch(_ entry: PreferenceRanker.TraitEntry, isOn: Bool) {
+        pendingOff[entry.id] = !isOn
+        switchError = nil
         Task {
             do {
                 try await Adjustments.apply(
                     [Adjustments.Edit(key: Adjustments.switchKey(entry.id), value: isOn ? nil : 1)],
                     container: modelContext.container
                 )
-                switchError = nil
-                try await AdjustmentEffects.carryOut(container: modelContext.container)
-                // The user's own act: the list may reorder and filter to it.
-                await load(resortAfter: true)
+                // The user's own act: the next read may reorder and filter to it.
+                resortOnNextRead = true
+                try await AdjustmentEffects.carryOut(container: modelContext.container, using: currentRanker())
+                ownVersion = RankingClock.shared.version
             } catch {
+                pendingOff[entry.id] = nil
                 switchError = error.localizedDescription
             }
         }

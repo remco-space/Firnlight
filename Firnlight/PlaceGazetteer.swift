@@ -198,9 +198,10 @@ nonisolated enum PlaceGazetteer {
 
     /// A fingerprint of the raw bytes of every bundled file, computed once
     /// at first access (same lazy-`static-let` machinery as the tables
-    /// themselves). `PreferenceRanker` and `LibraryScanner` both compare
-    /// this against a stored value to notice when the gazetteer data itself
-    /// changed underneath already-cached results — a re-run of
+    /// themselves). `LibraryScanner` compares this against a stored value to
+    /// notice when the gazetteer data itself changed underneath
+    /// already-cached results (the ranker follows from the names the records
+    /// then hold, `PreferenceRanker.gazetteerFingerprint(of:)`) — a re-run of
     /// `scripts/fetch-place-data.sh`, or an app update that ships different
     /// `PlaceData` — the same "app's understanding changed, re-examine
     /// without costing the user a judgment" pattern FR-5.2 already asks for
@@ -220,17 +221,6 @@ nonisolated enum PlaceGazetteer {
         }
         return String(hash, radix: 16)
     }()
-
-    /// What `LibraryScanner` and `PreferenceRanker` compare to notice that the
-    /// answers this file gives have changed: the bundled data
-    /// (`dataFingerprint`) *and* the user's own distance limits (FR-11.1) —
-    /// moving how far a photo may lie from a place changes which place it is
-    /// said to be in exactly as new map data would, and must re-resolve every
-    /// located photo the same way. Cheap: the data hash is cached; the
-    /// distances are three numbers.
-    static var configurationFingerprint: String {
-        dataFingerprint + "|" + Adjustments.placeFingerprint
-    }
 
     /// Forces every table above (and `dataFingerprint`) to load off the main
     /// actor. `LibraryScanner.computeGazetteerKeys`, the actual per-record

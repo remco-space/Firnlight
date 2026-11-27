@@ -74,6 +74,25 @@ nonisolated enum Thresholds {
     /// so a killed app loses at most one batch of progress.
     static let scanSaveBatchSize = 1000
 
+    /// A scan that finds this share of the stored records (or more) missing
+    /// from the library does not take one fetch's word for it — see
+    /// `OrphanGuard`. Half: an ordinary clean-up of photos the user deleted is a
+    /// handful; a library emptied in one go is not a clean-up but either a
+    /// fetch that failed or a change worth seeing twice.
+    static let scanMassRemovalFraction = 0.5
+
+    /// Below this many missing records a scan never treats the removal as mass,
+    /// so a small library losing most of its few photos is still just deletion.
+    static let scanMassRemovalMinimum = 100
+
+    /// How long a scan waits before fetching the library again to confirm a
+    /// mass removal (`OrphanGuard`). Long enough for a Photos daemon that was
+    /// busy or not yet ready at launch to answer; short enough that a genuine
+    /// removal still lands within the same scan. Ten seconds is a guess from
+    /// the one observed failure (an empty fetch at first launch), not a
+    /// measurement; lengthen it if a recheck is ever seen to fail the same way.
+    static let scanMassRemovalRecheckDelay: Duration = .seconds(10)
+
     /// Assets examined between progress updates and cooperative yields during a scan.
     static let scanProgressStride = 256
 
@@ -1170,8 +1189,12 @@ nonisolated enum Thresholds {
     static let adjustableBodyCorroborationRange: ClosedRange<Double> = 0.02...0.6
     static let adjustableNatureConfidenceRange: ClosedRange<Double> = 0.1...0.9
     static let adjustableOutdoorCorroborationRange: ClosedRange<Double> = 0.05...0.9
-    /// Apple's aesthetics score runs -1...1; the flaw bar may sit anywhere in
-    /// its lower half, up to "nothing is set aside as flawed".
+    /// Apple's aesthetics score runs -1...1 and a photo rated *below* the bar
+    /// is set aside, so the bar's own range runs from -1 (nothing can rate
+    /// below it: nothing is set aside as flawed) up to 0 (every photo rated
+    /// below neutral is). Its upper half is not offered: a bar above neutral
+    /// would set aside ordinarily mediocre but intact photos, which this gate
+    /// exists not to do (`severelyFlawedAestheticsScore`).
     static let adjustableFlawQualityRange: ClosedRange<Double> = (-1)...0
     static let adjustableSmudgeConfidenceRange: ClosedRange<Double> = 0.3...0.99
     static let adjustableSameShotDistanceRange: ClosedRange<Double> = 0.1...1.5

@@ -518,10 +518,12 @@ actor PreferenceRanker {
         /// get re-fit exactly the same way a version bump's full rebuild
         /// always does — deterministic, so this costs nothing new).
         var favoriteFingerprint: String?
-        /// `PlaceGazetteer.dataFingerprint` these weights were last built
-        /// against. The gazetteer's bundled data can change underneath an
-        /// unchanged set of photos — `PlaceData/*.json` rebuilt, or the
-        /// lookup logic itself changed in a new build — which changes what
+        /// Fingerprint of the offline place names cached on the records
+        /// these weights were last built against — see
+        /// `gazetteerFingerprint(of:)`. What the gazetteer says about a photo
+        /// can change underneath an unchanged set of photos — `PlaceData/*.json`
+        /// rebuilt, the lookup logic changed in a new build, or the user moved
+        /// how far a photo may lie from a place (FR-11.1) — which changes what
         /// `placeWeightKey` computes for those photos at every scale
         /// (a differently-named or differently-bounded place is, for
         /// `Weights.place`'s purposes, a *different* place) — exactly the
@@ -813,11 +815,16 @@ actor PreferenceRanker {
             return Set(latest.compactMap { key, isGood in isGood ? nil : key })
         }()
         // `currentGazetteerFingerprint` is what `prepare()`/`reload()` diff
-        // against `Weights.gazetteerFingerprint` to notice the gazetteer's
-        // own bundled data changing since the weights were last built (see
-        // that field's doc comment). Cheap: `PlaceGazetteer.dataFingerprint`
-        // is computed once and cached (`static let`), not recomputed here.
-        currentGazetteerFingerprint = PlaceGazetteer.configurationFingerprint
+        // against `Weights.gazetteerFingerprint` to notice the place names
+        // the photos carry changing since the weights were last built (see
+        // that field's doc comment). Built from the names the records
+        // *actually hold*, not from the configuration that produces them:
+        // when the gazetteer data or a place distance changes, `LibraryScanner`
+        // rewrites the records' names some time later, and a fingerprint of
+        // the configuration would call the weights current over the old names
+        // and never look again, stranding every learned place weight on keys
+        // no photo carries any more. This one changes exactly when the keys do.
+        currentGazetteerFingerprint = Self.gazetteerFingerprint(of: records)
         // `currentNetworkFingerprint` is the same idea for FR-5.14's fifth
         // scale — built from `records` (already fetched above, sorted by
         // `localIdentifier` for the same determinism `favoriteFingerprint`
@@ -1877,6 +1884,16 @@ actor PreferenceRanker {
         /// Which way it leans, where it leans one way: "For ..." / "Against ...".
         let lean: String?
         let isOff: Bool
+
+        /// This entry as it would read with its switch pressed: what the
+        /// settings show the instant the user presses it, before the ranking
+        /// has re-read itself (FR-8.1).
+        func switched(off: Bool) -> TraitEntry {
+            TraitEntry(
+                id: id, name: name, detail: detail, kind: kind,
+                share: off ? 0 : wouldShare, wouldShare: wouldShare, lean: lean, isOff: off
+            )
+        }
     }
 
     /// Every trait the ranking weighs and every place it knows by name, with
@@ -2091,8 +2108,12 @@ actor PreferenceRanker {
     /// user had just discarded. Everything else about them stays private —
     /// `JudgmentArchive.resetLearnedTaste` deletes the file and nothing more.
     nonisolated static var weightsFileURL: URL {
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Firnlight", isDirectory: true)
+        // A preview host writes to a temporary directory, never the real file
+        // (see `PreviewIsolation`).
+        let base = PreviewIsolation.isActive
+            ? FileManager.default.temporaryDirectory
+            : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let directory = base.appendingPathComponent("Firnlight", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory.appendingPathComponent("ranker-weights.json")
     }
@@ -2174,6 +2195,29 @@ actor PreferenceRanker {
     /// lookups yet (or none at all) fingerprints identically to one with no
     /// photos with locations, rather than churning as more spots are
     /// merely *attempted*.
+    private static func gazetteerFingerprint(of records: [PhotoRecord]) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325 // FNV-1a 64-bit offset basis
+        func mix(_ string: String) {
+            for byte in string.utf8 {
+                hash ^= UInt64(byte)
+                hash = hash &* 0x100000001b3 // FNV prime
+            }
+            hash ^= 0xA
+            hash = hash &* 0x100000001b3
+        }
+        // Every record, resolved or not: a record the scan has marked for
+        // re-resolution still holds its old names until the scan rewrites
+        // them, and those names are what its weights are keyed on.
+        for record in records {
+            mix(record.localIdentifier)
+            mix(record.gazetteerTown ?? "")
+            mix(record.gazetteerLandscape ?? "")
+            mix(record.gazetteerRegion ?? "")
+            mix(record.gazetteerCountry ?? "")
+        }
+        return String(hash, radix: 16)
+    }
+
     private static func networkFingerprint(of records: [PhotoRecord]) -> String {
         var hash: UInt64 = 0xcbf29ce484222325 // FNV-1a 64-bit offset basis
         func mix(_ string: String) {

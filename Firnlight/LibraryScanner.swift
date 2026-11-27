@@ -120,9 +120,11 @@ final class LibraryScanner {
             // The gazetteer's own bundled data (not just this scan's
             // per-record inputs) may have changed since the last scan —
             // `PlaceData/*.json` rebuilt, or the lookup logic itself
-            // changed in a build the device just updated to. Detected by
-            // `dataFingerprint` rather than any timestamp SwiftData can see;
-            // see `gazetteerDataChanged`'s doc comment. When it has, every
+            // changed in a build the device just updated to — or the user
+            // moved how far a photo may lie from a place (FR-11.1). Detected
+            // by `dataFingerprint` and `Adjustments.placeFingerprint` rather
+            // than any timestamp SwiftData can see; see
+            // `consumeGazetteerDataChanged`'s doc comment. When it has, every
             // already-resolved record is marked unresolved up front so the
             // ordinary `!record.gazetteerResolved` branch below (already
             // there to backfill records that predate the fields at all)
@@ -361,7 +363,34 @@ final class LibraryScanner {
             // than the whole library, rather than trusted to have stayed true
             // for as long as the scan above took to run.
             if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized {
-                for (identifier, record) in recordsByIdentifier where !seenIdentifiers.contains(identifier) {
+                var orphans = recordsByIdentifier.keys.filter { !seenIdentifiers.contains($0) }
+                // Authorization says the fetch *may* see everything; it does not
+                // say it did. A removal of most of the store is confirmed on a
+                // fresh fetch before it is believed (`OrphanGuard`).
+                switch OrphanGuard.decide(recordCount: recordsByIdentifier.count, orphanCount: orphans.count, fetchedTotal: total, isRecheck: false) {
+                case .proceed:
+                    break
+                case .hold:
+                    orphans = []
+                case .recheck:
+                    Self.log.info("\(orphans.count) of \(recordsByIdentifier.count) records look orphaned (library fetch returned \(total)); checking again before deleting any")
+                    try? await Task.sleep(for: Thresholds.scanMassRemovalRecheckDelay)
+                    let fresh = PHAsset.fetchAssets(with: options)
+                    var freshIdentifiers: Set<String> = []
+                    freshIdentifiers.reserveCapacity(fresh.count)
+                    fresh.enumerateObjects { asset, _, _ in freshIdentifiers.insert(asset.localIdentifier) }
+                    orphans = orphans.filter { !freshIdentifiers.contains($0) }
+                    let decision = OrphanGuard.decide(
+                        recordCount: recordsByIdentifier.count, orphanCount: orphans.count,
+                        fetchedTotal: fresh.count, isRecheck: true
+                    )
+                    if decision != .proceed {
+                        Self.log.error("Library still reads as unavailable (\(fresh.count) assets); keeping every record rather than deleting what it cannot see")
+                        orphans = []
+                    }
+                }
+                for identifier in orphans {
+                    guard let record = recordsByIdentifier[identifier] else { continue }
                     context.delete(record)
                     removed += 1
                     contentChanged = true
@@ -606,8 +635,9 @@ final class LibraryScanner {
         return result
     }
 
-    /// Whether `PlaceGazetteer`'s bundled data has changed since the last
-    /// scan that resolved any `PhotoRecord` against it — detected via
+    /// Whether what `PlaceGazetteer` answers has changed since the last scan
+    /// that resolved any `PhotoRecord` against it — its bundled data,
+    /// detected via
     /// `PlaceGazetteer.dataFingerprint` (an FNV-1a hash over the raw bytes
     /// of every bundled `PlaceData/*.json` file) rather than a file
     /// modification time SwiftData has no visibility into. This catches
@@ -650,17 +680,34 @@ final class LibraryScanner {
     /// change ever sees `true`; the very next call, in this process or the
     /// next, compares against the baseline that call already wrote and
     /// correctly finds nothing new.
+    ///
+    /// Also answers for the user's own place distances (FR-11.1): how far a
+    /// photo may lie from a town, landscape or region changes which place it
+    /// is said to be in exactly as new map data would. They are tracked
+    /// against a baseline of their own rather than folded into the data
+    /// fingerprint's, so a device that has never adjusted them keeps the
+    /// baseline it already has — an upgrade changes nothing about how any
+    /// photo is examined and so re-resolves nothing (FR-5.2).
     private static func consumeGazetteerDataChanged() -> Bool {
         let defaults = UserDefaults.standard
-        let key = "space.remco.Firnlight.placeGazetteerFingerprint.baseline"
-        let observed = PlaceGazetteer.configurationFingerprint
-        guard let baseline = defaults.string(forKey: key) else {
-            defaults.set(observed, forKey: key)
-            return false
+        var changed = false
+
+        let dataKey = "space.remco.Firnlight.placeGazetteerFingerprint.baseline"
+        let observedData = PlaceGazetteer.dataFingerprint
+        if let baseline = defaults.string(forKey: dataKey) {
+            if baseline != observedData { changed = true }
         }
-        guard baseline != observed else { return false }
-        defaults.set(observed, forKey: key)
-        return true
+        defaults.set(observedData, forKey: dataKey)
+
+        let distanceKey = "space.remco.Firnlight.placeDistanceFingerprint.baseline"
+        let observedDistances = Adjustments.placeFingerprint
+        // No baseline means the shipped distances were what the records were
+        // resolved against.
+        let baseline = defaults.string(forKey: distanceKey) ?? Adjustments.shippedPlaceFingerprint
+        if baseline != observedDistances { changed = true }
+        defaults.set(observedDistances, forKey: distanceKey)
+
+        return changed
     }
 
     /// One record's identifier, the grid cell its coordinate rounds to, and

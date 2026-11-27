@@ -19,14 +19,14 @@ extension Int {
     /// defaults to `singular + "s"`, which covers every noun this app counts
     /// (photo, candidate, near-duplicate); pass it explicitly for an
     /// irregular one if that ever changes.
-    func counted(_ singular: String, _ plural: String? = nil) -> String {
+    nonisolated func counted(_ singular: String, _ plural: String? = nil) -> String {
         "\(formatted()) \(self == 1 ? singular : (plural ?? singular + "s"))"
     }
 
     /// Just the noun half of `counted(_:_:)`, for a sentence that already
     /// wrote the number itself (e.g. as its own `.formatted()` interpolation)
     /// and only needs the matching singular/plural word.
-    func agreeing(_ singular: String, _ plural: String? = nil) -> String {
+    nonisolated func agreeing(_ singular: String, _ plural: String? = nil) -> String {
         self == 1 ? singular : (plural ?? singular + "s")
     }
 }

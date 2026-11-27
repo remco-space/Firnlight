@@ -33,6 +33,14 @@ heading when that version is released (FR-10.3).
   FR-9.1). They are held ready to travel between devices with everything else
   once iCloud can carry it.
 
+### Fixed
+
+- A library scan that got an empty or short answer from Photos could take it
+  for "the user deleted everything" and remove every analyzed photo, leaving
+  hours of re-examination. A removal of most of what the app holds is now
+  confirmed on a second look first, and a library that still reads as empty
+  is treated as unavailable, not deleted (FR-2.6, FR-5.2, FR-7.1).
+
 ### Changed
 
 - A Photos favorite is now one of the things your ranking weighs, like the

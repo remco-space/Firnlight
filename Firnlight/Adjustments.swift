@@ -277,7 +277,7 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         case .personSize:
             "\(Int((value * 100).rounded()))% of the frame’s height"
         case .crowdSize:
-            "\(Int(value)) faces"
+            Int(value).counted("face")
         case .personConfidence, .peopleLabelConfidence, .peopleLabelCorroborated,
              .bodyCorroboration, .natureConfidence, .outdoorCorroboration, .smudgeConfidence:
             "\(Int((value * 100).rounded()))% sure"
@@ -291,7 +291,7 @@ nonisolated enum Standard: String, CaseIterable, Identifiable, Sendable {
         case .placeTownDistance, .placeLandscapeDistance, .placeRegionDistance:
             "within about \(Int((value * Thresholds.kilometresPerDegree).rounded()).formatted()) km"
         case .orderingWindow:
-            "\(Int(value)) photos"
+            Int(value).counted("photo")
         }
     }
 }
@@ -339,6 +339,14 @@ nonisolated enum LabelSet: String, CaseIterable, Identifiable, Sendable {
     }
 
     var consequence: Standard.Consequence { .reexamine }
+
+    /// A label as a person reads it: Vision's identifiers are snake_case
+    /// vocabulary ("mountain_peak"), said here as words ("Mountain peak").
+    /// Display only — the identifier stays what is stored and matched.
+    nonisolated static func displayName(_ label: String) -> String {
+        let words = label.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
 }
 
 /// Everything the user has adjusted, as a value anyone may read from anywhere.
@@ -585,11 +593,16 @@ nonisolated enum Adjustments {
         return (numbers + labels).joined(separator: "|")
     }
 
-    /// The effective place distances, which `PlaceGazetteer.configurationFingerprint`
-    /// joins to the data fingerprint so a change re-resolves every located photo.
-    static var placeFingerprint: String {
-        let snapshot = current
-        return Standard.allCases
+    /// The effective place distances: what `LibraryScanner` compares against
+    /// the distances the records were last resolved with, so a change
+    /// re-resolves every located photo's places.
+    static var placeFingerprint: String { placeFingerprint(of: current) }
+
+    /// What it is with every distance as shipped.
+    static var shippedPlaceFingerprint: String { placeFingerprint(of: AdjustmentSnapshot()) }
+
+    private static func placeFingerprint(of snapshot: AdjustmentSnapshot) -> String {
+        Standard.allCases
             .filter { $0.consequence == .reresolve }
             .map { "\($0.rawValue)=\(snapshot.value($0))" }
             .joined(separator: "|")

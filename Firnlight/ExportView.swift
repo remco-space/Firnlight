@@ -1298,7 +1298,8 @@ struct ExportView: View {
                 // place — the slider reaches the whole range from a handful of
                 // photos to the entire library, the stepper only ever moved by
                 // one, so the stepper is the one that goes.
-                Text("photos")
+                // FR-8.1: agreeing with the count beside it ("Top 1 photo").
+                Text(model.count.agreeing("photo"))
                     .foregroundStyle(.secondary)
             }
 
