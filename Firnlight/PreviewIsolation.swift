@@ -22,3 +22,21 @@ import Foundation
 nonisolated enum PreviewIsolation {
     static let isActive = ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
 }
+
+/// The defaults domain every part of the app reads and writes.
+///
+/// The user's own domain in a real run; a separate, throwaway one in a preview
+/// host, which shares the app's bundle identifier and would otherwise write
+/// the user's real preferences — an analysis generation, a scroll position, a
+/// consent, a baseline fingerprint that decides whether a scan re-resolves the
+/// library. Nothing outside this type should name `UserDefaults.standard`.
+nonisolated enum AppDefaults {
+    // `UserDefaults` is documented thread-safe; the SDK just has not marked it Sendable.
+    nonisolated(unsafe) static let store: UserDefaults = {
+        guard PreviewIsolation.isActive,
+              let preview = UserDefaults(suiteName: "space.remco.Firnlight.preview-host") else {
+            return .standard
+        }
+        return preview
+    }()
+}

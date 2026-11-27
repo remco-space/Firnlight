@@ -22,10 +22,10 @@ struct StandardsSettingsView: View {
     /// What is in force, kept current from `Adjustments.didChange` (posted on
     /// the main thread — see `Adjustments.announce`).
     @State private var applied = Adjustments.current
-    /// Staged values, by `Standard.rawValue`. Absent means "as applied".
-    @State private var drafts: [String: Double] = [:]
-    /// Staged label membership, by `"<set>:<label>"`. Absent means "as applied".
-    @State private var labelDrafts: [String: Bool] = [:]
+    /// Staged changes, shared and not view state: they survive a switch of Mac
+    /// Settings tab or a trip back to the Settings list, and the sheet on
+    /// iPhone and iPad can ask before it discards them (`AdjustmentDrafts`).
+    private let staged = AdjustmentDrafts.shared
     @State private var isWorking = false
     @State private var isConfirmingReturn = false
     @State private var failure: String?
@@ -33,11 +33,11 @@ struct StandardsSettingsView: View {
     @State private var classifierLabels: [String] = []
 
     private func shown(_ standard: Standard) -> Double {
-        drafts[standard.rawValue] ?? applied.value(standard)
+        staged.values[standard.rawValue] ?? applied.value(standard)
     }
 
     private func isIn(_ set: LabelSet, _ label: String) -> Bool {
-        labelDrafts["\(set.rawValue):\(label)"] ?? applied.labels(set).contains(label)
+        staged.labels["\(set.rawValue):\(label)"] ?? applied.labels(set).contains(label)
     }
 
     private var changedStandards: [Standard] {
@@ -47,7 +47,7 @@ struct StandardsSettingsView: View {
     /// `"<set>:<label>"` of every staged label whose membership really differs
     /// from what is applied.
     private var changedLabels: [(set: LabelSet, label: String)] {
-        labelDrafts.compactMap { key, wanted in
+        staged.labels.compactMap { key, wanted in
             let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
             guard parts.count == 2, let set = LabelSet(rawValue: parts[0]),
                   wanted != applied.labels(set).contains(parts[1]) else { return nil }
@@ -76,7 +76,7 @@ struct StandardsSettingsView: View {
                             standard: standard,
                             value: Binding(
                                 get: { shown(standard) },
-                                set: { drafts[standard.rawValue] = standard.clamped($0) }
+                                set: { staged.values[standard.rawValue] = standard.clamped($0) }
                             ),
                             appliedValue: applied.value(standard)
                         )
@@ -91,8 +91,8 @@ struct StandardsSettingsView: View {
                         applied: applied,
                         classifierLabels: classifierLabels,
                         isIn: { isIn(set, $0) },
-                        setIn: { label, wanted in labelDrafts["\(set.rawValue):\(label)"] = wanted },
-                        staged: labelDrafts
+                        setIn: { label, wanted in staged.labels["\(set.rawValue):\(label)"] = wanted },
+                        staged: staged.labels
                     )
                 }
             }
@@ -108,7 +108,7 @@ struct StandardsSettingsView: View {
                     Button("Apply \(changeCount == 1 ? "Change" : "\(changeCount) Changes")") { apply() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(isWorking)
-                    Button("Discard", role: .destructive) { drafts = [:]; labelDrafts = [:] }
+                    Button("Discard", role: .destructive) { staged.clear() }
                         .disabled(isWorking)
                 }
                 if let failure {
@@ -173,8 +173,7 @@ struct StandardsSettingsView: View {
             defer { isWorking = false }
             do {
                 try await Adjustments.returnAllToShipped(container: modelContext.container)
-                drafts = [:]
-                labelDrafts = [:]
+                staged.clear()
                 try await AdjustmentEffects.carryOut(container: modelContext.container)
             } catch {
                 failure = error.localizedDescription
@@ -189,13 +188,52 @@ struct StandardsSettingsView: View {
             defer { isWorking = false }
             do {
                 try await Adjustments.apply(edits, container: modelContext.container)
-                drafts = [:]
-                labelDrafts = [:]
+                staged.clear()
                 try await AdjustmentEffects.carryOut(container: modelContext.container)
             } catch {
                 failure = error.localizedDescription
             }
         }
+    }
+}
+
+/// The standards changes the user has staged and not yet applied.
+///
+/// One shared object rather than state in `StandardsSettingsView`: view state
+/// is lost the moment the view leaves the screen — switching to another tab of
+/// the Mac's Settings window, or going back to the iPhone's Settings list —
+/// and a sheet dismissed over unapplied changes discarded them without a word.
+/// Held here they survive both, and `isPending` is what the iPhone and iPad
+/// Settings sheet asks before it lets them go (Apple's HIG: a sheet holding
+/// unsaved changes asks first).
+@MainActor
+@Observable
+final class AdjustmentDrafts {
+    static let shared = AdjustmentDrafts()
+
+    /// Staged values by `Standard.rawValue`. Absent means "as applied".
+    var values: [String: Double] = [:]
+    /// Staged label membership by `"<set>:<label>"`. Absent means "as applied".
+    var labels: [String: Bool] = [:]
+
+    /// Whether anything staged really differs from what is in force.
+    var isPending: Bool {
+        let applied = Adjustments.current
+        let numbers = values.contains { key, value in
+            guard let standard = Standard(rawValue: key) else { return false }
+            return standard.clamped(value) != applied.value(standard)
+        }
+        let sets = labels.contains { key, wanted in
+            let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+            guard parts.count == 2, let set = LabelSet(rawValue: parts[0]) else { return false }
+            return wanted != applied.labels(set).contains(parts[1])
+        }
+        return numbers || sets
+    }
+
+    func clear() {
+        values = [:]
+        labels = [:]
     }
 }
 
@@ -278,7 +316,7 @@ private struct LabelSetEditor: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("Ships with \(set.shipped.count) labels")
+                Text("Ships with \(set.shipped.count.counted("label"))")
                     .foregroundStyle(.secondary)
                 Spacer()
                 if differs {

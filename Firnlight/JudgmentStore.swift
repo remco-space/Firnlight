@@ -126,7 +126,7 @@ nonisolated enum JudgmentStore {
     /// and the dedupe is the actual guarantee. Anyone moving the container
     /// should still carry the marker across; anyone who forgets is covered.
     private static func migrateLegacyJudgmentsIfNeeded() {
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         guard !defaults.bool(forKey: migratedDefaultsKey) else { return }
         guard FileManager.default.fileExists(atPath: localStoreURL.path(percentEncoded: false)) else {
             // Fresh install: nothing to carry over.

@@ -61,6 +61,13 @@ final class LibraryScanner {
     /// granted is kept (FR-8.7).
     private(set) var outcome: Outcome?
 
+    /// Something the last scan declined to do, and why — kept beside `outcome`
+    /// and, like it, replaced only by the next scan's answer. A scan that holds
+    /// back a removal (`OrphanGuard`) must say so: a quiet "removed 0" would
+    /// read as a library with nothing to remove (FR-8.12). Nil when the last
+    /// scan did everything it set out to.
+    private(set) var warning: String?
+
     // `static`, not an instance property: `applyNetworkPlaceNames` and its
     // sibling `@concurrent`/static helpers below need to log their own
     // timing (FR-8.2) without an instance of `LibraryScanner` to hang it
@@ -104,6 +111,20 @@ final class LibraryScanner {
     }
 
     private func runScan(into context: ModelContext) async {
+        // The scan decides what is a candidate by the user's own standards
+        // (FR-11.1). If those could not be read, running on the shipped ones
+        // would quietly judge the library by lines the user moved — and could
+        // delete records the user's lines keep. Say so and do nothing.
+        if let failure = Adjustments.loadFailure {
+            Self.log.error("Adjustments could not be read; not scanning: \(failure, privacy: .public)")
+            outcome = .failed("Your adjustments could not be read (\(failure)), so Firnlight has not looked over your library. Nothing was changed.")
+            return
+        }
+        // Replaced together with `outcome` at the end, never cleared first, so
+        // the card does not move while a scan runs (FR-8.7).
+        var pendingWarning: String?
+        let standards = Adjustments.current
+        let previousMinimumWidth = AppDefaults.store.object(forKey: Self.lastScanMinimumWidthKey) as? Int
         phase = .scanning(examined: 0, total: 0)
 
         // Forces `PlaceGazetteer`'s lazy static tables (JSON decode plus
@@ -133,7 +154,8 @@ final class LibraryScanner {
             //
             // See `consumeGazetteerDataChanged`'s doc comment for why this
             // is a function call, not a read of a cached property.
-            if Self.consumeGazetteerDataChanged() {
+            let gazetteerChanged = Self.gazetteerConfigurationChanged()
+            if gazetteerChanged {
                 for record in existingRecords {
                     record.gazetteerResolved = false
                 }
@@ -158,6 +180,8 @@ final class LibraryScanner {
             var unsavedChanges = 0
             var candidates = 0
             var seenIdentifiers: Set<String> = []
+            var unreadyAssets = 0
+            var noLongerCandidates: [PhotoRecord] = []
             seenIdentifiers.reserveCapacity(existingRecords.count)
             /// Whether this scan touched any `PhotoRecord` the grid reads —
             /// added, removed, re-queued for analysis, or just re-flagged
@@ -181,7 +205,16 @@ final class LibraryScanner {
                     seenIdentifiers.insert(asset.localIdentifier)
                 }
 
-                if isCandidate(asset) {
+                // Metadata that has not been read yet is not a verdict: a photo
+                // reporting no size at all is one Photos has not finished
+                // describing, not one that stopped being a wallpaper. Its record
+                // is left exactly as it is until a scan reads it properly.
+                if asset.pixelWidth == 0 || asset.pixelHeight == 0 {
+                    unreadyAssets += 1
+                    continue
+                }
+
+                if isCandidate(asset, minimumWidth: standards.minimumPixelWidth) {
                     candidates += 1
                     if let record {
                         if record.isFavorite != asset.isFavorite {
@@ -272,11 +305,9 @@ final class LibraryScanner {
                     }
                 } else if let record {
                     // Edited out of candidacy (e.g. cropped to portrait or below
-                    // the minimum width).
-                    context.delete(record)
-                    removed += 1
-                    unsavedChanges += 1
-                    contentChanged = true
+                    // the minimum width) — removed at the end of the scan, after
+                    // `OrphanGuard` has had a look at how many there are.
+                    noLongerCandidates.append(record)
                 }
 
                 if unsavedChanges >= Thresholds.scanSaveBatchSize {
@@ -364,28 +395,30 @@ final class LibraryScanner {
             // for as long as the scan above took to run.
             if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized {
                 var orphans = recordsByIdentifier.keys.filter { !seenIdentifiers.contains($0) }
-                // Authorization says the fetch *may* see everything; it does not
-                // say it did. A removal of most of the store is confirmed on a
-                // fresh fetch before it is believed (`OrphanGuard`).
-                switch OrphanGuard.decide(recordCount: recordsByIdentifier.count, orphanCount: orphans.count, fetchedTotal: total, isRecheck: false) {
-                case .proceed:
-                    break
-                case .hold:
-                    orphans = []
-                case .recheck:
-                    Self.log.info("\(orphans.count) of \(recordsByIdentifier.count) records look orphaned (library fetch returned \(total)); checking again before deleting any")
-                    try? await Task.sleep(for: Thresholds.scanMassRemovalRecheckDelay)
+                // Authorization says the read *may* see everything; it does not
+                // say it did. A removal of more than a handful is confirmed on a
+                // fresh read, and the two reads must agree (`OrphanGuard`).
+                var decision = OrphanGuard.decide(
+                    recordCount: recordsByIdentifier.count, orphanCount: orphans.count,
+                    firstTotal: total, secondTotal: nil
+                )
+                if decision == .recheck {
+                    Self.log.info("\(orphans.count) of \(recordsByIdentifier.count) records look orphaned (library read returned \(total)); reading again before deleting any")
+                    // Not `try?`: stopping the scan (FR-3.3) must stop it here
+                    // too, not merely skip the pause.
+                    try await Task.sleep(for: Thresholds.scanMassRemovalRecheckDelay)
                     let fresh = PHAsset.fetchAssets(with: options)
                     var freshIdentifiers: Set<String> = []
                     freshIdentifiers.reserveCapacity(fresh.count)
                     fresh.enumerateObjects { asset, _, _ in freshIdentifiers.insert(asset.localIdentifier) }
                     orphans = orphans.filter { !freshIdentifiers.contains($0) }
-                    let decision = OrphanGuard.decide(
+                    decision = OrphanGuard.decide(
                         recordCount: recordsByIdentifier.count, orphanCount: orphans.count,
-                        fetchedTotal: fresh.count, isRecheck: true
+                        firstTotal: total, secondTotal: fresh.count
                     )
-                    if decision != .proceed {
-                        Self.log.error("Library still reads as unavailable (\(fresh.count) assets); keeping every record rather than deleting what it cannot see")
+                    if case .hold(let reason) = decision {
+                        Self.log.error("Keeping every record: \(String(describing: reason)) (first read \(total), second \(fresh.count))")
+                        pendingWarning = Self.heldRemovalWarning(reason)
                         orphans = []
                     }
                 }
@@ -399,7 +432,33 @@ final class LibraryScanner {
                 Self.log.info("Access narrowed mid-scan; skipping orphan cleanup so photos outside this fetch are not mistaken for deleted")
             }
 
+            // Photos still in the library that no longer read as candidates:
+            // edits, or the user raising the smallest-photo standard. A large
+            // number of them with the standard where it was is neither.
+            let standardMoved = previousMinimumWidth != nil && previousMinimumWidth != standards.minimumPixelWidth
+            if case .hold(let reason) = OrphanGuard.decideReclassification(
+                recordCount: recordsByIdentifier.count, count: noLongerCandidates.count, standardMoved: standardMoved
+            ) {
+                Self.log.error("Keeping \(noLongerCandidates.count) records that no longer read as candidates: \(String(describing: reason))")
+                pendingWarning = pendingWarning ?? Self.heldRemovalWarning(reason)
+                noLongerCandidates = []
+            }
+            for record in noLongerCandidates {
+                context.delete(record)
+                removed += 1
+                contentChanged = true
+            }
+            if unreadyAssets > 0 {
+                Self.log.info("\(unreadyAssets) assets had no size yet and were left as they were")
+            }
+
             try context.save()
+
+            // Only now that the re-resolution above has been saved is it
+            // recorded as done: a scan interrupted before this point is
+            // resumed by the next one, which still sees the change.
+            Self.commitGazetteerBaselines()
+            AppDefaults.store.set(standards.minimumPixelWidth, forKey: Self.lastScanMinimumWidthKey)
 
             // Everything below is the cross-device half of a scan (section 9),
             // done here because this is already the one place that walks the
@@ -413,6 +472,7 @@ final class LibraryScanner {
             // Written in this order, and only here: the outcome is swapped for
             // its replacement in one step, then the run is marked over. The
             // card therefore never sees a moment with no summary in it.
+            warning = pendingWarning
             outcome = .finished(
                 candidates: candidates,
                 examined: total,
@@ -434,6 +494,11 @@ final class LibraryScanner {
             if contentChanged {
                 RankingClock.shared.bump()
             }
+        } catch is CancellationError {
+            // Stopped on purpose (FR-3.3): nothing failed, and nothing is said
+            // as though it had.
+            Self.log.info("Scan stopped")
+            phase = .idle
         } catch {
             Self.log.error("Scan failed: \(error.localizedDescription)")
             outcome = .failed(error.localizedDescription)
@@ -635,79 +700,57 @@ final class LibraryScanner {
         return result
     }
 
-    /// Whether what `PlaceGazetteer` answers has changed since the last scan
-    /// that resolved any `PhotoRecord` against it — its bundled data,
-    /// detected via
-    /// `PlaceGazetteer.dataFingerprint` (an FNV-1a hash over the raw bytes
-    /// of every bundled `PlaceData/*.json` file) rather than a file
-    /// modification time SwiftData has no visibility into. This catches
-    /// both a rebuilt `PlaceData/*.json` (`scripts/fetch-place-data.sh` run
-    /// again against updated upstream sources) and a bundled build whose
-    /// gazetteer *logic* changed in a way that changes what the same
-    /// bytes resolve to — either way, a `PhotoRecord`'s cached
-    /// `gazetteerTown`/`gazetteerLandscape`/`gazetteerRegion`/
-    /// `gazetteerCountry` from before the change is simply wrong now, not
-    /// merely out of date the way an untouched photo's location is not.
-    ///
-    /// Checked on every scan, against a baseline persisted in `UserDefaults`,
-    /// mirroring `VisionRevisionFingerprint.generation`'s baseline pattern:
-    /// the very first read on a device with no stored baseline adopts the
-    /// current fingerprint without forcing a reset — there is nothing to
-    /// compare against yet, and a record with no cached gazetteer fields at
-    /// all is already picked up by the ordinary `!record.gazetteerResolved`
-    /// check, so treating "nothing on record" as "a change happened" would
-    /// only force a redundant second pass over the exact same records.
-    ///
-    /// A plain function, not a `static let`: a `static let` computes its
-    /// closure exactly once and caches *that* result for the rest of the
-    /// process, which is wrong here — the whole point is "did the data
-    /// change *since the baseline stored on disk*", and the closure already
-    /// updates that baseline as its side effect. A cached `static let` froze
-    /// whichever answer the very first call in the process happened to get:
-    /// once one scan found the data changed, `true` was cached forever, and
-    /// every later scan in that same process re-read the *cached* `true`
-    /// instead of re-running the comparison against the now-current
-    /// baseline — marking every `PhotoRecord` unresolved and re-resolving
-    /// the whole library again on every subsequent scan for as long as the
-    /// process lived, not just the one scan that genuinely followed the
-    /// change. Worse, since batch saves happen mid-loop (`Thresholds
-    /// .scanSaveBatchSize`), an app quit mid-scan could persist some records
-    /// with `gazetteerResolved = false` while `Self.gazetteerDataChanged`
-    /// never got the chance to write its own baseline update — the two are
-    /// meant to move together and a cached `let` broke that. A method
-    /// re-runs the comparison — and updates the on-disk baseline — every
-    /// time it's called, so only the scan that actually follows a genuine
-    /// change ever sees `true`; the very next call, in this process or the
-    /// next, compares against the baseline that call already wrote and
-    /// correctly finds nothing new.
-    ///
-    /// Also answers for the user's own place distances (FR-11.1): how far a
-    /// photo may lie from a town, landscape or region changes which place it
-    /// is said to be in exactly as new map data would. They are tracked
-    /// against a baseline of their own rather than folded into the data
-    /// fingerprint's, so a device that has never adjusted them keeps the
-    /// baseline it already has — an upgrade changes nothing about how any
-    /// photo is examined and so re-resolves nothing (FR-5.2).
-    private static func consumeGazetteerDataChanged() -> Bool {
-        let defaults = UserDefaults.standard
-        var changed = false
+    /// Where each gazetteer baseline is kept. The data baseline is the hash of
+    /// the bundled `PlaceData/*.json` (`PlaceGazetteer.dataFingerprint`), so a
+    /// rebuilt data set or a build whose lookup logic changed re-resolves every
+    /// record; the distance baseline is the user's own place distances
+    /// (FR-11.1, `Adjustments.placeFingerprint`), tracked separately so a device
+    /// that never adjusted them keeps the baseline it already has and an upgrade
+    /// re-resolves nothing (FR-5.2). Both live in `AppDefaults`, and both are a
+    /// comparison against what the *records* were last resolved with — never a
+    /// cached answer, which is how an earlier revision re-resolved the whole
+    /// library on every later scan of a session.
+    private static let gazetteerDataBaselineKey = "space.remco.Firnlight.placeGazetteerFingerprint.baseline"
+    private static let gazetteerDistanceBaselineKey = "space.remco.Firnlight.placeDistanceFingerprint.baseline"
+    private static let lastScanMinimumWidthKey = "space.remco.Firnlight.lastScanMinimumWidth"
 
-        let dataKey = "space.remco.Firnlight.placeGazetteerFingerprint.baseline"
-        let observedData = PlaceGazetteer.dataFingerprint
-        if let baseline = defaults.string(forKey: dataKey) {
-            if baseline != observedData { changed = true }
+    /// Whether what the gazetteer answers differs from what the records were
+    /// last resolved against. **Reads only**: the baselines are recorded by
+    /// `commitGazetteerBaselines` once the re-resolution has been saved. A
+    /// baseline moved when the change was *noticed* would leave a scan that is
+    /// interrupted midway looking finished — every record it had not reached
+    /// still stale, and nothing left to say so (FR-7.1: long-running work
+    /// resumes where it stopped).
+    private static func gazetteerConfigurationChanged() -> Bool {
+        let defaults = AppDefaults.store
+        // No baseline at all is a device that has never resolved anything:
+        // nothing stale to refresh (the unresolved-record path backfills).
+        if let baseline = defaults.string(forKey: gazetteerDataBaselineKey),
+           baseline != PlaceGazetteer.dataFingerprint {
+            return true
         }
-        defaults.set(observedData, forKey: dataKey)
-
-        let distanceKey = "space.remco.Firnlight.placeDistanceFingerprint.baseline"
-        let observedDistances = Adjustments.placeFingerprint
         // No baseline means the shipped distances were what the records were
         // resolved against.
-        let baseline = defaults.string(forKey: distanceKey) ?? Adjustments.shippedPlaceFingerprint
-        if baseline != observedDistances { changed = true }
-        defaults.set(observedDistances, forKey: distanceKey)
+        let distances = defaults.string(forKey: gazetteerDistanceBaselineKey) ?? Adjustments.shippedPlaceFingerprint
+        return distances != Adjustments.placeFingerprint
+    }
 
-        return changed
+    private static func commitGazetteerBaselines() {
+        let defaults = AppDefaults.store
+        defaults.set(PlaceGazetteer.dataFingerprint, forKey: gazetteerDataBaselineKey)
+        defaults.set(Adjustments.placeFingerprint, forKey: gazetteerDistanceBaselineKey)
+    }
+
+    /// What the user is told when `OrphanGuard` held a removal back (FR-8.12).
+    private static func heldRemovalWarning(_ reason: OrphanGuard.Hold) -> String {
+        switch reason {
+        case .libraryReadsEmpty:
+            "Photos returned no photos to Firnlight, so it kept everything it has analyzed instead of removing it. It will look again at the next change."
+        case .readsDisagree:
+            "Photos answered inconsistently about what is in your library, so Firnlight kept everything it has analyzed instead of removing photos. It will look again at the next change."
+        case .reclassifiedWithoutCause:
+            "Many photos suddenly read as unsuitable although you changed nothing, so Firnlight kept them instead of removing them. It will look again at the next change."
+        }
     }
 
     /// One record's identifier, the grid cell its coordinate rounds to, and
@@ -858,9 +901,9 @@ final class LibraryScanner {
     }
 
     /// Metadata-only wallpaper pre-filter; never touches pixel data.
-    private func isCandidate(_ asset: PHAsset) -> Bool {
+    private func isCandidate(_ asset: PHAsset, minimumWidth: Int) -> Bool {
         asset.pixelWidth > asset.pixelHeight
-            && asset.pixelWidth >= Adjustments.current.minimumPixelWidth
+            && asset.pixelWidth >= minimumWidth
             && !asset.mediaSubtypes.contains(.photoScreenshot)
     }
 }

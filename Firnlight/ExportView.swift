@@ -253,7 +253,7 @@ final class ExportModel {
     nonisolated static let strictnessDefaultsKey = "WallpaperAlbum.sizeStrictness"
 
     private var strictness: Double = {
-        let stored = UserDefaults.standard.double(forKey: ExportModel.strictnessDefaultsKey)
+        let stored = AppDefaults.store.double(forKey: ExportModel.strictnessDefaultsKey)
         return stored > 0 ? stored : 1
     }() {
         // Not while a drag is in flight: a slider writes its binding on every
@@ -265,7 +265,7 @@ final class ExportModel {
     }
 
     private func persistStrictness() {
-        UserDefaults.standard.set(strictness, forKey: Self.strictnessDefaultsKey)
+        AppDefaults.store.set(strictness, forKey: Self.strictnessDefaultsKey)
     }
 
     /// The suggestion the ratio is measured against. Before the first one
@@ -406,7 +406,7 @@ final class ExportModel {
     /// already had its own standard, `JudgmentArchive.restore` never touched
     /// the key, so the value on disk is simply the value already in memory.
     private func reloadStrictnessIfChanged() {
-        let stored = UserDefaults.standard.double(forKey: Self.strictnessDefaultsKey)
+        let stored = AppDefaults.store.double(forKey: Self.strictnessDefaultsKey)
         if stored > 0 { strictness = stored }
     }
 
@@ -812,11 +812,11 @@ struct ExportView: View {
     // the same `.task` mechanism, and hits the identical SDK-27-beta
     // `ScrollPosition(y:)`-against-`LazyVGrid` clamp quirk).
     @State private var scrollPosition = ScrollPosition(
-        y: CGFloat(UserDefaults.standard.double(forKey: "exportScrollOffsetY"))
+        y: CGFloat(AppDefaults.store.double(forKey: "exportScrollOffsetY"))
     )
-    @State private var currentScrollOffsetY = CGFloat(UserDefaults.standard.double(forKey: "exportScrollOffsetY"))
+    @State private var currentScrollOffsetY = CGFloat(AppDefaults.store.double(forKey: "exportScrollOffsetY"))
     @State private var pendingRestoreTargetY: CGFloat? = {
-        let saved = CGFloat(UserDefaults.standard.double(forKey: "exportScrollOffsetY"))
+        let saved = CGFloat(AppDefaults.store.double(forKey: "exportScrollOffsetY"))
         return saved > 0 ? saved : nil
     }()
     @State private var restoreGeneration = 0
@@ -835,6 +835,8 @@ struct ExportView: View {
     /// Whether the settings sheet is up. iPhone and iPad only — the Mac has
     /// the standard Settings window.
     @State private var isShowingSettings = false
+    /// Done was pressed over unapplied standards changes (see the Settings sheet).
+    @State private var isConfirmingDiscardOfDrafts = false
     #endif
 
     /// FR-8.1 (HIG, tab-based apps): iPhone and iPad get a `NavigationStack`
@@ -971,7 +973,7 @@ struct ExportView: View {
         // Persist on leaving .active, same reasoning as `LibraryTab`.
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active {
-                UserDefaults.standard.set(Double(currentScrollOffsetY), forKey: "exportScrollOffsetY")
+                AppDefaults.store.set(Double(currentScrollOffsetY), forKey: "exportScrollOffsetY")
             }
         }
         .sheet(isPresented: $isShowingSettings) {
@@ -981,9 +983,36 @@ struct ExportView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { isShowingSettings = false }
+                            Button("Done") {
+                                // Standards changes the user has staged and not
+                                // applied are not thrown away without asking.
+                                if AdjustmentDrafts.shared.isPending {
+                                    isConfirmingDiscardOfDrafts = true
+                                } else {
+                                    isShowingSettings = false
+                                }
+                            }
                         }
                     }
+            }
+            .dismissalConfirmationDialog(
+                "Discard unapplied changes?",
+                shouldPresent: AdjustmentDrafts.shared.isPending
+            ) {
+                Button("Discard Changes", role: .destructive) { AdjustmentDrafts.shared.clear() }
+            }
+            .confirmationDialog(
+                "Discard unapplied changes?",
+                isPresented: $isConfirmingDiscardOfDrafts,
+                titleVisibility: .visible
+            ) {
+                Button("Discard Changes", role: .destructive) {
+                    AdjustmentDrafts.shared.clear()
+                    isShowingSettings = false
+                }
+                Button("Keep Editing", role: .cancel) {}
+            } message: {
+                Text("Changes to the photo standards that you haven’t applied will be lost.")
             }
         }
         #endif

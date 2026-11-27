@@ -108,7 +108,7 @@ struct ContentView: View {
     // off; in practice it doesn't come back on the next launch. `@AppStorage`
     // is a flat UserDefaults value with no dependency on window restoration,
     // so it reliably survives quit → relaunch.
-    @AppStorage("selectedTab") private var selectedTab = AppTab.library
+    @AppStorage("selectedTab", store: AppDefaults.store) private var selectedTab = AppTab.library
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -312,14 +312,14 @@ private struct LibraryTab: View {
     // grid specifically but couldn't survive the cards above it changing
     // height (e.g. a summary appearing) between launches either.
     @State private var scrollPosition = ScrollPosition(
-        y: CGFloat(UserDefaults.standard.double(forKey: "libraryScrollOffsetY"))
+        y: CGFloat(AppDefaults.store.double(forKey: "libraryScrollOffsetY"))
     )
     /// Tracks the live offset so it can be written out once, at a natural
     /// checkpoint, rather than on every scroll-geometry callback. Seeded from
     /// the same persisted value as `scrollPosition`, so a quit before the
     /// first scroll-geometry callback re-persists the restored offset instead
     /// of clobbering it with 0.
-    @State private var currentScrollOffsetY = CGFloat(UserDefaults.standard.double(forKey: "libraryScrollOffsetY"))
+    @State private var currentScrollOffsetY = CGFloat(AppDefaults.store.double(forKey: "libraryScrollOffsetY"))
 
     /// FR-8.5: the restore above is a *one-shot* `ScrollPosition(y:)`, applied
     /// once SwiftUI first lays out this `ScrollView`. Measured (2026-08-23,
@@ -372,7 +372,7 @@ private struct LibraryTab: View {
     /// a scan that is still growing content minutes into a scan can never
     /// yank a scrolling user back to the saved offset.
     @State private var pendingRestoreTargetY: CGFloat? = {
-        let saved = CGFloat(UserDefaults.standard.double(forKey: "libraryScrollOffsetY"))
+        let saved = CGFloat(AppDefaults.store.double(forKey: "libraryScrollOffsetY"))
         return saved > 0 ? saved : nil
     }()
     /// Invalidates a stale debounce `Task` when a newer content-size change
@@ -479,7 +479,7 @@ private struct LibraryTab: View {
             // the opposite transition, for authorization.)
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase != .active {
-                    UserDefaults.standard.set(Double(currentScrollOffsetY), forKey: "libraryScrollOffsetY")
+                    AppDefaults.store.set(Double(currentScrollOffsetY), forKey: "libraryScrollOffsetY")
                 }
             }
             // FR-8.3: lets the menu bar's Stop and Resume act on the same run
@@ -837,6 +837,17 @@ private struct LibraryStatusView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // FR-8.12: a removal the scan held back says so. "Removed 0" alone
+            // would read as a library with nothing to remove.
+            if let warning = scanner.warning {
+                Label("Nothing was removed", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .font(.callout.weight(.semibold))
+                Text(warning)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
         case .failed(let message):
             // FR-8.12: a pass that failed says so, rather than leaving the

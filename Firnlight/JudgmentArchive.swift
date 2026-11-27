@@ -217,7 +217,7 @@ nonisolated enum JudgmentArchive {
     /// the SwiftData store the rest of this file walks, and `ExportModel` is
     /// `@MainActor`-isolated while this function runs `@concurrent` off it.
     private static func currentStandard() -> Double? {
-        let stored = UserDefaults.standard.double(forKey: ExportModel.strictnessDefaultsKey)
+        let stored = AppDefaults.store.double(forKey: ExportModel.strictnessDefaultsKey)
         return stored > 0 ? stored : nil
     }
 
@@ -320,8 +320,8 @@ nonisolated enum JudgmentArchive {
         // never replaces a choice, verdict or ignore already here.
         if let standard = archive.standard, standard > 0 {
             let key = ExportModel.strictnessDefaultsKey
-            if UserDefaults.standard.double(forKey: key) == 0 {
-                UserDefaults.standard.set(standard, forKey: key)
+            if AppDefaults.store.double(forKey: key) == 0 {
+                AppDefaults.store.set(standard, forKey: key)
                 summary.standardAdopted = true
             }
         }

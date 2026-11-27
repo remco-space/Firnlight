@@ -37,9 +37,18 @@ heading when that version is released (FR-10.3).
 
 - A library scan that got an empty or short answer from Photos could take it
   for "the user deleted everything" and remove every analyzed photo, leaving
-  hours of re-examination. A removal of most of what the app holds is now
-  confirmed on a second look first, and a library that still reads as empty
-  is treated as unavailable, not deleted (FR-2.6, FR-5.2, FR-7.1).
+  hours of re-examination. Any removal beyond a handful of photos is now
+  confirmed on a second look that must agree with the first, photos Photos
+  has not finished describing are left alone, and a removal the scan holds
+  back is said on the Library tab instead of passing as "removed 0". The
+  place re-resolution that follows an upgrade or a changed place distance is
+  resumed if interrupted, and an upgrade no longer triggers one when nothing
+  changed (FR-2.6, FR-5.2, FR-7.1, FR-8.12).
+- Previews and other tooling that launch the app's own executable no longer
+  touch your stores, your preferences, the ranker's saved weights, or the
+  network.
+- Settings: unapplied photo-standards changes survive switching tabs, and
+  closing the iPhone and iPad Settings sheet over them asks first.
 
 ### Changed
 

@@ -111,7 +111,7 @@ nonisolated enum VisionRevisionFingerprint {
     /// doc comment notes it runs "inside every ranked query", so this avoids
     /// re-touching `UserDefaults` on every one of those reads.
     static let generation: Int = {
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         let observed = current
         guard let baseline = defaults.string(forKey: baselineDefaultsKey) else {
             defaults.set(observed, forKey: baselineDefaultsKey)

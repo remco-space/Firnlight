@@ -463,6 +463,13 @@ nonisolated enum Adjustments {
 
     static var current: AdjustmentSnapshot { state.withLock { $0 } }
 
+    private static let loadFailureState = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    /// Why the user's adjustments could not be read, if they could not — nil
+    /// when the snapshot is what the store holds. A scan does not run while
+    /// this is set (`LibraryScanner`).
+    static var loadFailure: String? { loadFailureState.withLock { $0 } }
+
     // MARK: Keys
 
     private static let standardPrefix = "standard."
@@ -481,7 +488,22 @@ nonisolated enum Adjustments {
     /// Rebuilds the snapshot from the store. Called when the container opens
     /// and after anything that wrote records behind `apply`'s back (a restore).
     static func load(from context: ModelContext) {
-        let records = (try? context.fetch(FetchDescriptor<AdjustmentRecord>())) ?? []
+        let records: [AdjustmentRecord]
+        do {
+            records = try context.fetch(FetchDescriptor<AdjustmentRecord>())
+            loadFailureState.withLock { $0 = nil }
+        } catch {
+            // Not "no adjustments": treating a failed read as an empty one
+            // would run the whole app on the shipped lines after the user moved
+            // them — and a scan on those lines can delete records the user's
+            // lines keep. The held snapshot stays, the failure is recorded for
+            // whoever must not proceed without the truth (`loadFailure`), and
+            // the scan says so (FR-8.12).
+            loadFailureState.withLock { $0 = error.localizedDescription }
+            log.error("Adjustments could not be read: \(error.localizedDescription, privacy: .public)")
+            announce()
+            return
+        }
         let snapshot = snapshot(from: records)
         let changed = state.withLock { held -> Bool in
             defer { held = snapshot }
@@ -577,7 +599,7 @@ nonisolated enum Adjustments {
     /// first change, so an app whose user has never adjusted anything has the
     /// same version it had before this existed (FR-5.2: a change that doesn't
     /// alter how photos are examined re-examines nothing).
-    static var analysisGeneration: Int { UserDefaults.standard.integer(forKey: generationKey) }
+    static var analysisGeneration: Int { AppDefaults.store.integer(forKey: generationKey) }
 
     /// The effective values of the standards and label sets that change what
     /// the app makes of a photo. Not the stored rows: a value moved and moved
@@ -610,7 +632,7 @@ nonisolated enum Adjustments {
 
     private static func refreshAnalysisGeneration(for snapshot: AdjustmentSnapshot) {
         generationLock.withLock {
-            let defaults = UserDefaults.standard
+            let defaults = AppDefaults.store
             let now = analysisFingerprint(snapshot)
             // No record of what was last acted on means the shipped values were.
             let last = defaults.string(forKey: fingerprintKey)

@@ -74,23 +74,32 @@ nonisolated enum Thresholds {
     /// so a killed app loses at most one batch of progress.
     static let scanSaveBatchSize = 1000
 
-    /// A scan that finds this share of the stored records (or more) missing
-    /// from the library does not take one fetch's word for it — see
-    /// `OrphanGuard`. Half: an ordinary clean-up of photos the user deleted is a
-    /// handful; a library emptied in one go is not a clean-up but either a
-    /// fetch that failed or a change worth seeing twice.
-    static let scanMassRemovalFraction = 0.5
+    /// A scan removing this many records — and more than the share below of
+    /// what the app holds — does not take one read of the library's word for it
+    /// (`OrphanGuard`). Low on purpose: deleting a few photos is ordinary and is
+    /// cleaned up at once, but being wrong about more than that costs the
+    /// library's whole analysis, and looking again costs ten seconds.
+    static let scanRemovalSignificantMinimum = 25
 
-    /// Below this many missing records a scan never treats the removal as mass,
-    /// so a small library losing most of its few photos is still just deletion.
-    static let scanMassRemovalMinimum = 100
+    /// The share of stored records beyond which a removal is significant
+    /// (`scanRemovalSignificantMinimum`).
+    static let scanRemovalSignificantFraction = 0.02
 
-    /// How long a scan waits before fetching the library again to confirm a
-    /// mass removal (`OrphanGuard`). Long enough for a Photos daemon that was
-    /// busy or not yet ready at launch to answer; short enough that a genuine
-    /// removal still lands within the same scan. Ten seconds is a guess from
-    /// the one observed failure (an empty fetch at first launch), not a
-    /// measurement; lengthen it if a recheck is ever seen to fail the same way.
+    /// How many assets two reads of the same library may differ by before the
+    /// scan decides the library is not holding still and removes nothing — the
+    /// larger of this and `scanReadAgreementFraction` of the bigger read.
+    static let scanReadAgreementMinimum = 10
+
+    /// The share of the library two reads may differ by (`scanReadAgreementMinimum`).
+    static let scanReadAgreementFraction = 0.01
+
+    /// How long a scan waits before reading the library again to confirm a
+    /// significant removal (`OrphanGuard`). Long enough for a Photos daemon
+    /// that was busy or not yet ready at launch to answer; short enough that a
+    /// genuine removal still lands within the same scan. Ten seconds is a guess
+    /// from the one observed failure (an empty read in a process launched by
+    /// Xcode's preview machinery), not a measurement; lengthen it if a recheck
+    /// is ever seen to fail the same way.
     static let scanMassRemovalRecheckDelay: Duration = .seconds(10)
 
     /// Assets examined between progress updates and cooperative yields during a scan.

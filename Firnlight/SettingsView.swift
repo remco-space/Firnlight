@@ -228,9 +228,9 @@ struct SettingsView: View {
                 judgmentFailed = false
                 judgmentStatus = summary.isEmpty
                     ? "Nothing new — every judgment in that file was already here."
-                    : "Restored \(summary.choices) choices, \(summary.verdicts) verdicts and \(summary.ignores) ignored photos"
-                        + (summary.corrections > 0 ? ", applied \(summary.corrections) correction\(summary.corrections == 1 ? "" : "s") to choices already here" : "")
-                        + (summary.adjustments > 0 ? ", took \(summary.adjustments) adjustment\(summary.adjustments == 1 ? "" : "s")" : "")
+                    : "Restored \(summary.choices.counted("choice")), \(summary.verdicts.counted("verdict")) and \(summary.ignores.counted("ignored photo"))"
+                        + (summary.corrections > 0 ? ", applied \(summary.corrections.counted("correction")) to choices already here" : "")
+                        + (summary.adjustments > 0 ? ", took \(summary.adjustments.counted("adjustment"))" : "")
                         + (summary.standardAdopted ? ", and adopted its album-size standard." : ".")
                 // Restored judgments are judgments: the ranking, the grid, the
                 // duel pool and the album suggestion all rest on them (FR-4.5).

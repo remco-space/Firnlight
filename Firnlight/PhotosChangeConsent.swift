@@ -95,11 +95,11 @@ nonisolated struct PhotosChange: Sendable, Equatable {
 @MainActor
 enum PhotosChangeConsent {
     static func shouldAsk(_ kind: PhotosChangeKind) -> Bool {
-        UserDefaults.standard.object(forKey: kind.defaultsKey) as? Bool ?? true
+        AppDefaults.store.object(forKey: kind.defaultsKey) as? Bool ?? true
     }
 
     static func setShouldAsk(_ kind: PhotosChangeKind, _ shouldAsk: Bool) {
-        UserDefaults.standard.set(shouldAsk, forKey: kind.defaultsKey)
+        AppDefaults.store.set(shouldAsk, forKey: kind.defaultsKey)
     }
 }
 

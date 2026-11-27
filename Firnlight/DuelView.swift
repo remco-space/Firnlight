@@ -420,7 +420,7 @@ final class DuelModel {
     /// Looks up the persisted pair from last launch, if any, and hands back a
     /// live `DuelPair` only if both photos are still candidates.
     private func restoredPair(ranker: PreferenceRanker) async -> PreferenceRanker.DuelPair? {
-        guard let (first, second) = Self.loadPersistedPair(UserDefaults.standard) else {
+        guard let (first, second) = Self.loadPersistedPair(AppDefaults.store) else {
             return nil
         }
         return await ranker.pair(first: first, second: second)
@@ -462,7 +462,7 @@ final class DuelModel {
         if newPair != nil {
             stateError = nil
         }
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         if let newPair {
             let persisted = PersistedPair(first: newPair.first.localIdentifier, second: newPair.second.localIdentifier)
             if let data = try? JSONEncoder().encode(persisted) {
@@ -792,7 +792,7 @@ struct DuelView: View {
 
     @ViewBuilder
     private var choiceProgress: some View {
-        Text("\(model.choiceCount) choices made")
+        Text("\(model.choiceCount.counted("choice")) made")
             .font(.callout.monospacedDigit())
             .foregroundStyle(.secondary)
         // FR-8.7, and this is the screen where it matters most: the row is

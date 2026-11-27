@@ -32,7 +32,7 @@ final class UpdateCheck {
     static let shared = UpdateCheck()
 
     private init() {
-        consent = UserDefaults.standard.object(forKey: Self.consentDefaultsKey) as? Bool
+        consent = AppDefaults.store.object(forKey: Self.consentDefaultsKey) as? Bool
     }
 
     /// What the last check found. `unknown` covers both "not checked" and
@@ -80,7 +80,7 @@ final class UpdateCheck {
     /// they don't want to hear about.
     func setConsent(_ agreed: Bool) {
         consent = agreed
-        UserDefaults.standard.set(agreed, forKey: Self.consentDefaultsKey)
+        AppDefaults.store.set(agreed, forKey: Self.consentDefaultsKey)
         if agreed {
             Task { await check() }
         } else {
@@ -92,7 +92,7 @@ final class UpdateCheck {
     /// Checks, but only if the user has agreed. This is the entry point every
     /// automatic caller uses.
     func checkIfAgreed() async {
-        guard consent == true else { return }
+        guard consent == true, !PreviewIsolation.isActive else { return }
         await check()
     }
 

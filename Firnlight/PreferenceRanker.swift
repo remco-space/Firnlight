@@ -2173,28 +2173,15 @@ actor PreferenceRanker {
         return String(hash, radix: 16)
     }
 
-    /// Deterministic fingerprint of every record's FR-5.14 fifth-scale
-    /// answer — see `Weights.networkFingerprint`'s doc comment for what
-    /// this triggers. `records` is already sorted by `localIdentifier`
-    /// (`loadEntries`'s own fetch), so no separate sort is needed here;
-    /// fixed FNV-1a rather than `Hasher`, whose per-process random seed
-    /// would otherwise make two identical inputs fingerprint differently
-    /// across launches on the *same* device, forcing a rebuild every
-    /// `prepare()`/`reload()` rather than only when the network name set
-    /// actually changed — the same reason `favoriteFingerprint` gives for
-    /// its own choice of FNV-1a. Mixing in `localIdentifier`, not
-    /// `judgmentKey` the way `favoriteFingerprint` mixes in `entry.key`,
-    /// is deliberately not claimed to give this the same cross-device
-    /// agreement that one has: `localIdentifier` is device-scoped by its
-    /// own doc comment, so this fingerprint can differ across two devices
-    /// holding the identical resolved network names. That gap is harmless
-    /// today only because `Weights` itself never leaves the device (see
-    /// `JudgmentStore`'s two-store split) — revisit this fingerprint's key
-    /// if that ever changes. Only resolved records are mixed in — an
-    /// unresolved one contributes nothing, so a library with no network
-    /// lookups yet (or none at all) fingerprints identically to one with no
-    /// photos with locations, rather than churning as more spots are
-    /// merely *attempted*.
+    /// Deterministic fingerprint of the offline place names (FR-5.14's first
+    /// four scales) every record currently holds — what `Weights
+    /// .gazetteerFingerprint` is compared against. Of the names the records
+    /// *hold*, not of the data or distances that produce them: see
+    /// `loadEntries`'s comment for why a fingerprint of the configuration
+    /// would strand learned place weights. Fixed FNV-1a for the same
+    /// determinism reason `favoriteFingerprint` gives; keyed on
+    /// `localIdentifier`, so — like `networkFingerprint` — it is a per-device
+    /// value, harmless while `Weights` never leaves the device.
     private static func gazetteerFingerprint(of records: [PhotoRecord]) -> String {
         var hash: UInt64 = 0xcbf29ce484222325 // FNV-1a 64-bit offset basis
         func mix(_ string: String) {
@@ -2218,6 +2205,28 @@ actor PreferenceRanker {
         return String(hash, radix: 16)
     }
 
+    /// Deterministic fingerprint of every record's FR-5.14 fifth-scale
+    /// answer — see `Weights.networkFingerprint`'s doc comment for what
+    /// this triggers. `records` is already sorted by `localIdentifier`
+    /// (`loadEntries`'s own fetch), so no separate sort is needed here;
+    /// fixed FNV-1a rather than `Hasher`, whose per-process random seed
+    /// would otherwise make two identical inputs fingerprint differently
+    /// across launches on the *same* device, forcing a rebuild every
+    /// `prepare()`/`reload()` rather than only when the network name set
+    /// actually changed — the same reason `favoriteFingerprint` gives for
+    /// its own choice of FNV-1a. Mixing in `localIdentifier`, not
+    /// `judgmentKey` the way `favoriteFingerprint` mixes in `entry.key`,
+    /// is deliberately not claimed to give this the same cross-device
+    /// agreement that one has: `localIdentifier` is device-scoped by its
+    /// own doc comment, so this fingerprint can differ across two devices
+    /// holding the identical resolved network names. That gap is harmless
+    /// today only because `Weights` itself never leaves the device (see
+    /// `JudgmentStore`'s two-store split) — revisit this fingerprint's key
+    /// if that ever changes. Only resolved records are mixed in — an
+    /// unresolved one contributes nothing, so a library with no network
+    /// lookups yet (or none at all) fingerprints identically to one with no
+    /// photos with locations, rather than churning as more spots are
+    /// merely *attempted*.
     private static func networkFingerprint(of records: [PhotoRecord]) -> String {
         var hash: UInt64 = 0xcbf29ce484222325 // FNV-1a 64-bit offset basis
         func mix(_ string: String) {
