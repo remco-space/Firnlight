@@ -220,12 +220,16 @@ isn't built and developed "the same way" (FR-10.5) without it, and FR-5.14
 is simply false for that build. **CI runs this same script before every
 build** (see `.github/workflows/build.yml`/`release.yml`) — it is not only a
 local developer setup step, since a CI-built artifact with no gazetteer data
-would silently ship the same false-FR-5.14 state to every user. Both
-upstream sources are pinned to a fixed point (a Natural Earth commit sha, a
-GeoNames dated snapshot) rather than each source's continuously-moving
-latest, so two builds made months apart — or a developer's machine and
-CI — resolve every coordinate to the same keys (FR-5.2, FR-9.1); repinning is
-a deliberate, visible edit to the script, not automatic drift.
+would silently ship the same false-FR-5.14 state to every user. Natural
+Earth is pinned to a fixed commit sha. GeoNames publishes no versioned
+archive, so it can only be *checked*, not pinned: the script compares the
+live dump against `scripts/geonames-checksums.txt` and emits a `::warning::`
+when it drifted, and the build proceeds on today's data. Builds made at
+different times can therefore resolve landscape and park keys differently
+(FR-5.2, FR-9.1). When a release's CI shows that warning, re-record the
+baseline with `FETCH_PLACE_DATA_UPDATE_GEONAMES_PIN=1
+scripts/fetch-place-data.sh` and note the data change in the changelog —
+a deliberate, visible step, not silent drift.
 
 Requires the full **Xcode 27+** toolchain, not the Command Line Tools. If
 `xcodebuild` errors with *"requires Xcode, but active developer directory … is

@@ -12,6 +12,16 @@ heading when that version is released (FR-10.3).
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-11-29
+
+### Changed
+
+- The local landscape and park names Firnlight knows offline (FR-5.14) are
+  rebuilt from GeoNames' current data, which had changed since 0.26.2. Some
+  photos may now be placed in a slightly different named landscape or park;
+  Firnlight re-sorts them in the background once after updating, and your
+  judgments are untouched.
+
 ## [0.27.0] - 2026-11-29
 
 ### Added
