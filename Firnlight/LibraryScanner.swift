@@ -438,6 +438,26 @@ final class LibraryScanner {
                     editedCandidates = []
                 }
             }
+            // FR-2.6: a record drops out only on the library's word that its
+            // photo is gone. Two agreeing enumerations can still both be
+            // partial (the same handful twice), so each would-be orphan is also
+            // asked for by its own identifier: a photo Photos still finds is
+            // not gone, and finding one means the enumeration was partial —
+            // nothing is removed on its word. And a lookup is only believed if
+            // it can find photos this scan *did* see; a library that cannot
+            // answer even that keeps everything (FR-8.12 says so via
+            // `unreliableRead`).
+            if !orphans.isEmpty {
+                let stillThere = PHAsset.fetchAssets(withLocalIdentifiers: orphans, options: options)
+                let probe = Array(seenIdentifiers.prefix(Thresholds.scanLookupProbeCount))
+                let probeFound = probe.isEmpty ? 0 : PHAsset.fetchAssets(withLocalIdentifiers: probe, options: options).count
+                if stillThere.count > 0 || probeFound < probe.count || (probe.isEmpty && OrphanGuard.isSignificant(count: orphans.count, of: recordsByIdentifier.count)) {
+                    Self.log.error("Keeping \(orphans.count) would-be orphans: \(stillThere.count) still found by identifier, probe found \(probeFound) of \(probe.count)")
+                    unreliableRead = unreliableRead ?? (probe.isEmpty ? .libraryReadsEmpty : .readsDisagree)
+                    orphans = []
+                    editedCandidates = []
+                }
+            }
             for identifier in orphans {
                 guard let record = recordsByIdentifier[identifier] else { continue }
                 context.delete(record)

@@ -75,7 +75,14 @@ The app has three tabs matching the three stages of the journey:
   examined, only that photo is re-examined — never the whole library.
 - **FR-2.6** Photos deleted from the library, or edited until they no longer
   qualify (e.g. cropped too small), drop out of the app automatically —
-  including while the app is open, without a re-scan.
+  including while the app is open, without a re-scan. A photo drops out only
+  on the library's word that it is gone or no longer qualifies — never
+  because the library could not be read, or was read only in part. Where
+  the app cannot tell which, it keeps what it has, says so (FR-8.12), and
+  looks again; a library that really did shrink is reflected as soon as the
+  app can tell. *(Why: the app's examination of a library is hours of work;
+  a moment's bad read must not cost it, and a real deletion must not
+  linger.)*
 - **FR-2.7** Firnlight is always current with the user's library: it catches
   up at launch and follows changes as they happen, with nothing to press.
   There is no re-scan control, because there is nothing a re-scan would find

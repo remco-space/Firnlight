@@ -45,7 +45,8 @@ heading when that version is released (FR-10.3).
   resumes where it stopped if interrupted, and an upgrade no longer triggers
   one when nothing changed. A scan whose two reads of the library disagree
   reports that instead of a result, and a burst of photos reading as edited is
-  confirmed before the library's analysis is reset (FR-2.4, FR-2.5, FR-2.6,
+  confirmed before the library's analysis is reset. A photo now drops out
+  only when Photos, asked for it by name, no longer has it (FR-2.4, FR-2.5, FR-2.6,
   FR-5.2, FR-7.1, FR-8.12).
 - How many times your photo standards have changed what Firnlight makes of a
   photo is now kept with the analysis it describes, so losing Firnlight's

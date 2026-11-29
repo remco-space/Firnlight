@@ -102,6 +102,13 @@ nonisolated enum Thresholds {
     /// is ever seen to fail the same way.
     static let scanRemovalRecheckDelay: Duration = .seconds(10)
 
+    /// How many photos this scan did see are looked up again by identifier
+    /// before the scan trusts an identifier lookup's "not found" for its
+    /// would-be orphans (FR-2.6). A lookup that cannot find photos the scan
+    /// just enumerated is not an answer. Twenty is cheap (one fetch) and
+    /// enough to catch a lookup that returns nothing; it is a guess, not tuned.
+    static let scanLookupProbeCount = 20
+
     /// Assets examined between progress updates and cooperative yields during a scan.
     static let scanProgressStride = 256
 
