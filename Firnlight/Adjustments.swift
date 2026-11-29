@@ -559,8 +559,12 @@ nonisolated enum Adjustments {
         try context.save()
         let after = snapshot(from: try context.fetch(FetchDescriptor<AdjustmentRecord>()))
         guard after != before else { return }
-        state.withLock { $0 = after }
+        // Generation first: new standards must never be live under the old
+        // analysis version, or photos would be stamped current under lines
+        // they were not examined by (FR-5.2). If this throws, the stored rows
+        // take effect — with their generation — at the next load instead.
         try refreshAnalysisGeneration(for: after, in: context)
+        state.withLock { $0 = after }
         log.info("Adjustments changed: \(after.values.count) standards moved, \(after.labelOverrides.count) labels moved, \(after.switchedOff.count) switched off")
         announce()
     }

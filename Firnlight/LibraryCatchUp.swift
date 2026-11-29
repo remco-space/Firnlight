@@ -60,6 +60,10 @@ final class LibraryCatchUp {
     private var againRequested = false
     /// The slow fallback recheck described on the type's own doc comment.
     private var authorizationNarrowingRecheckTask: Task<Void, Never>?
+    /// FR-2.6's "looks again": a scan that could not read the library kept
+    /// everything and said so; this pass is scheduled so it does not wait for
+    /// a library change that may never come.
+    private var unreadableRetryTask: Task<Void, Never>?
     /// FR-5.13's background place-name enrichment, whose answer is
     /// ranking-relevant again per FR-5.14's fifth scale (see
     /// `runPlaceNameLookupLoop`) — silent, never gates anything the
@@ -164,6 +168,8 @@ final class LibraryCatchUp {
         watcher = nil
         authorizationNarrowingRecheckTask?.cancel()
         authorizationNarrowingRecheckTask = nil
+        unreadableRetryTask?.cancel()
+        unreadableRetryTask = nil
         placeNameTask?.cancel()
         placeNameTask = nil
         task?.cancel()
@@ -256,6 +262,14 @@ final class LibraryCatchUp {
         await analysis.standDownForCatchUp()
         await scanner.scan(into: context)
         analysis.startUnlessStopped(container: context.container)
+        unreadableRetryTask?.cancel()
+        unreadableRetryTask = nil
+        if case .failed = scanner.outcome {
+            unreadableRetryTask = Task { [weak self] in
+                guard (try? await Task.sleep(for: Thresholds.unreadableLibraryRetryInterval)) != nil else { return }
+                self?.request(afterSettling: false)
+            }
+        }
     }
 
     /// FR-5.13's background place-name lookup: one `PlaceNameLookup.resolveNext()`

@@ -109,6 +109,13 @@ nonisolated enum Thresholds {
     /// enough to catch a lookup that returns nothing; it is a guess, not tuned.
     static let scanLookupProbeCount = 20
 
+    /// How long after a scan that could not read the library (it kept
+    /// everything and said so, FR-2.6) the app looks again by itself, rather
+    /// than waiting for a library change that may never come. Two minutes
+    /// covers a Photos daemon still starting at launch without polling a
+    /// library that is genuinely unreadable; a guess, not tuned.
+    static let unreadableLibraryRetryInterval: Duration = .seconds(120)
+
     /// Assets examined between progress updates and cooperative yields during a scan.
     static let scanProgressStride = 256
 

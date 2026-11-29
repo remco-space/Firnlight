@@ -801,13 +801,14 @@ final class LibraryScanner {
     }
 
     /// What the card says when a scan could not trust what Photos told it and
-    /// so did nothing destructive and reports no result (FR-8.12). The scan
-    /// really does look again at the next change to the library, as the card
-    /// already promises.
+    /// so did nothing destructive and reports no result (FR-8.12). It really
+    /// does look again: `LibraryCatchUp` schedules a pass after
+    /// `Thresholds.unreadableLibraryRetryInterval`, as well as on the next
+    /// library change (FR-2.6).
     private static func unreadableLibraryMessage(_ reason: OrphanGuard.Hold) -> String {
         switch reason {
         case .libraryReadsEmpty:
-            "Photos returned no photos to Firnlight, so it kept everything it has analyzed and changed nothing."
+            "Photos returned no photos to Firnlight, so it kept everything it has analyzed and changed nothing. It will look again in a few minutes."
         case .readsDisagree:
             "Photos answered inconsistently about what is in your library, so Firnlight kept everything it has analyzed and changed nothing."
         }

@@ -854,7 +854,7 @@ private struct LibraryStatusView: View {
             // last good summary to imply the app is current when it isn't.
             Label("Couldn't read the library", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
-                .help("The last pass over the library stopped with the error below; Firnlight tries again the next time your library changes.")
+                .help("The last pass over the library stopped with the error below; Firnlight tries again by itself, and whenever your library changes.")
             Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
