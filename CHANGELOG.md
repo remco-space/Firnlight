@@ -12,6 +12,8 @@ heading when that version is released (FR-10.3).
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-11-29
+
 ### Added
 
 - Settings now shows every line Firnlight draws about your photos — the
