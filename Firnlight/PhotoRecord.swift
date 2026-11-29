@@ -63,9 +63,10 @@ final class PhotoRecord {
     /// coordinate that essentially never changes. `LibraryScanner` computes
     /// these whenever it (re)assigns `latitude`/`longitude`, the same
     /// re-sync-on-change treatment `cameraHeading` and the rest already get,
-    /// and also whenever `PlaceGazetteer.dataFingerprint` no longer matches
-    /// the fingerprint the last scan resolved against (the gazetteer's own
-    /// data changed underneath an unchanged coordinate).
+    /// and also whenever the gazetteer's data (`PlaceGazetteer.dataFingerprint`)
+    /// or the user's place distances (`Adjustments.placeFingerprint`, FR-11.1)
+    /// no longer match what the last scan resolved against (what the
+    /// gazetteer answers changed underneath an unchanged coordinate).
     /// `gazetteerLandscape` is FR-5.14's natural scale ("a landscape or
     /// mountain range... known down to the landscapes people name
     /// locally") and `gazetteerRegion` is its political counterpart — both
@@ -81,12 +82,24 @@ final class PhotoRecord {
     var gazetteerCountry: String?
     /// True once the four fields above have been computed for this
     /// record's current `latitude`/`longitude` against the gazetteer data's
-    /// current `PlaceGazetteer.dataFingerprint` (even if all four came back
+    /// current data and the user's place distances (even if all four came back
     /// nil) — distinguishes "the gazetteer genuinely has nothing here" from
     /// "this record predates the field, or the gazetteer data has since
     /// changed, and hasn't been looked at yet", which a plain nil check on
     /// the four fields above cannot.
     var gazetteerResolved: Bool = false
+
+    /// The gazetteer configuration these four names were resolved under — the
+    /// bundled data's fingerprint and the user's place distances, as
+    /// `LibraryScanner.gazetteerConfiguration` composes them. Stamped on the
+    /// record itself so that re-resolving after a change *resumes*: a scan
+    /// interrupted halfway has stamped the records it reached, and the next one
+    /// does only the rest (FR-7.1), instead of marking the whole library stale
+    /// again and starting over. Nil on a record resolved before this existed —
+    /// read as the configuration that was then in force
+    /// (`LibraryScanner.legacyGazetteerConfiguration`), so an upgrade that
+    /// changed nothing re-resolves nothing (FR-5.2).
+    var gazetteerConfiguration: String?
 
     /// FR-5.14's fifth scale — "where the network allows, the app also
     /// learns what Apple's maps call the place... and that name counts as

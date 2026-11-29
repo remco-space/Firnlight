@@ -50,10 +50,21 @@ nonisolated enum Thresholds {
 
     // MARK: Scan (Phase 2)
 
-    /// Minimum pixel width for a wallpaper candidate. 3264 admits iPhone 5s-era
+    /// Minimum pixel width for a wallpaper candidate — the *shipped* value of
+    /// a standard the user may move (FR-11.1; read through `Adjustments`). 3264 admits iPhone 5s-era
     /// 8 MP photos (3264×2448) — older photos are rarer, so they get a learned
     /// resolution penalty in the ranker instead of a hard cut.
     static let minimumCandidatePixelWidth = 3264
+
+    /// The pixel width at which the ranker's resolution trait reads 0 — fixed,
+    /// and deliberately *not* `minimumCandidatePixelWidth` as the user has set
+    /// it (FR-11.1): a trait is on one fixed, library-independent scale so a
+    /// trained weight means the same thing for as long as it exists
+    /// (`PreferenceRanker`'s type doc), and a scale that moved with a setting
+    /// would silently rescale every learned resolution weight the moment the
+    /// user moved the bar. Equal to the shipped bar, which is where the scale
+    /// was drawn when the trait was introduced.
+    static let resolutionTraitFloorWidth = 3264
 
     /// Pixel width at which the ranker's resolution feature saturates at 1
     /// (extra pixels beyond this add no ranking benefit).
@@ -62,6 +73,48 @@ nonisolated enum Thresholds {
     /// Newly inserted records between incremental SwiftData saves during a scan,
     /// so a killed app loses at most one batch of progress.
     static let scanSaveBatchSize = 1000
+
+    /// A scan removing this many records — and more than the share below of
+    /// what the app holds — does not take one read of the library's word for it
+    /// (`OrphanGuard`). Low on purpose: deleting a few photos is ordinary and is
+    /// cleaned up at once, but being wrong about more than that costs the
+    /// library's whole analysis, and looking again costs ten seconds.
+    static let scanRemovalSignificantMinimum = 25
+
+    /// The share of stored records beyond which a removal is significant
+    /// (`scanRemovalSignificantMinimum`).
+    static let scanRemovalSignificantFraction = 0.02
+
+    /// How many assets two reads of the same library may differ by before the
+    /// scan decides the library is not holding still and removes nothing — the
+    /// larger of this and `scanReadAgreementFraction` of the bigger read.
+    static let scanReadAgreementMinimum = 10
+
+    /// The share of the library two reads may differ by (`scanReadAgreementMinimum`).
+    static let scanReadAgreementFraction = 0.01
+
+    /// How long a scan waits before reading the library again to confirm a
+    /// significant removal (`OrphanGuard`). Long enough for a Photos daemon
+    /// that was busy or not yet ready at launch to answer; short enough that a
+    /// genuine removal still lands within the same scan. Ten seconds is a guess
+    /// from the one observed failure (an empty read in a process launched by
+    /// Xcode's preview machinery), not a measurement; lengthen it if a recheck
+    /// is ever seen to fail the same way.
+    static let scanRemovalRecheckDelay: Duration = .seconds(10)
+
+    /// How many photos this scan did see are looked up again by identifier
+    /// before the scan trusts an identifier lookup's "not found" for its
+    /// would-be orphans (FR-2.6). A lookup that cannot find photos the scan
+    /// just enumerated is not an answer. Twenty is cheap (one fetch) and
+    /// enough to catch a lookup that returns nothing; it is a guess, not tuned.
+    static let scanLookupProbeCount = 20
+
+    /// How long after a scan that could not read the library (it kept
+    /// everything and said so, FR-2.6) the app looks again by itself, rather
+    /// than waiting for a library change that may never come. Two minutes
+    /// covers a Photos daemon still starting at launch without polling a
+    /// library that is genuinely unreadable; a guess, not tuned.
+    static let unreadableLibraryRetryInterval: Duration = .seconds(120)
 
     /// Assets examined between progress updates and cooperative yields during a scan.
     static let scanProgressStride = 256
@@ -135,6 +188,12 @@ nonisolated enum Thresholds {
     /// instance mask — see `ImageAnalyzer.maskCoverage`; each recorded a
     /// different wrong number, so records carrying either must be
     /// re-measured before being weighed against a v11 one.)
+    ///
+    /// The user's own analysis standards (FR-11.1) are the other half of the
+    /// version that is not this app's code: see
+    /// `Adjustments.analysisGeneration`, which `currentAnalysisVersion` folds
+    /// in so that moving a line that decides what is set aside re-examines
+    /// exactly like a pipeline change does.
     private static let analysisLogicVersion = 11 // v11: foreground coverage counts covered pixels
 
     /// What every ranking-affecting query treats as "this build's analysis
@@ -159,7 +218,7 @@ nonisolated enum Thresholds {
     /// photos are examined re-examines nothing: already-current analysis
     /// stays current".
     static var currentAnalysisVersion: Int {
-        analysisLogicVersion + VisionRevisionFingerprint.generation
+        analysisLogicVersion + VisionRevisionFingerprint.generation + Adjustments.analysisGeneration
     }
 
     /// Records analyzed and saved per batch; a killed app loses at most one batch.
@@ -357,6 +416,10 @@ nonisolated enum Thresholds {
 
     /// Added to aestheticsScore (range -1…1) when ranking: Photos favorites are
     /// a prior for "liked" until the preference ranker takes over.
+    ///
+    /// Also the prior weight of `ScalarTrait.isFavorite` in the ranker
+    /// (FR-5.4): the same opening guess, stated once, in the two places that
+    /// order photos before and after a fit exists.
     static let favoriteRankBoost: Float = 0.3
 
     // MARK: Duel + preference ranker (Phase 5)
@@ -459,7 +522,17 @@ nonisolated enum Thresholds {
     /// `PreferenceRanker.initialScalarWeights`/0/0 rather than a sequence of
     /// steps) produces a weights file this version's fit actually
     /// converged to.
-    static let rankerAlgorithmVersion = 17 // v17: batch MAP fit replaces online SGD, favorite seed down-weighted (FR-5.2)
+    ///
+    /// v18: a Photos favorite stopped being a stack of seeded pseudo-choices
+    /// and became a trait like any other (FR-5.4, FR-5.2): `ScalarTrait
+    /// .isFavorite`, with `favoriteRankBoost` as its prior weight, so the
+    /// opening guess is still "a favorite is a sign of a better wallpaper"
+    /// but the user's duels now move that weight — to nothing, or below —
+    /// the way they move every other. The seed (and its three constants,
+    /// `favoriteSeedOpponents`, `favoriteSeedMaxPairs`,
+    /// `rankerFavoriteSeedWeight`, and the RNG that sampled it) is gone. The
+    /// trait set is one longer, so every v17 weights file is rebuilt.
+    static let rankerAlgorithmVersion = 18 // v18: favorite is a trait with a prior, not seeded pseudo-choices (FR-5.4)
 
     // MARK: Place hierarchy (FR-5.13, FR-5.14)
 
@@ -771,10 +844,6 @@ nonisolated enum Thresholds {
     /// the offline study's Swift prototype.
     static let rankerLBFGSCurvatureMinimum: Float = 1e-10
 
-    /// Fixed seed for the deterministic RNG used when seeding fresh weights from
-    /// favorites, so an identical choice history rebuilds the same ranking.
-    static let rankerSeedRNG: UInt64 = 0x616C70656E676C6F // "alpenglo"
-
     /// Without verdict calibration, duels draw from this top fraction of all
     /// candidates — wide, so "both bad" verdicts can find the quality floor.
     static let duelPoolFraction: Float = 0.75
@@ -791,32 +860,13 @@ nonisolated enum Thresholds {
     /// Random pair samples per duel; the closest-scored valid pair wins (uncertainty sampling).
     static let duelPairSamples = 32
 
-    /// Pseudo-choices per Photos favorite when seeding fresh ranker weights.
-    static let favoriteSeedOpponents = 3
-
-    /// Cap on total favorite pseudo-choices during seeding.
-    static let favoriteSeedMaxPairs = 300
-
-    /// How much one favorite pseudo-choice counts in the ranker's fit
-    /// relative to a real duel choice or bad verdict (1). A Photos favorite
-    /// is weaker evidence than a duel. It was marked for reasons other than
-    /// wallpaper fitness, and the seed's opponent is a random photo, not a
-    /// considered alternative. Up to `favoriteSeedMaxPairs` of them would
-    /// otherwise outweigh a few hundred real choices.
-    ///
-    /// Tuning history (2026-09-27, offline replay of one real library: 382
-    /// usable choices, 33 bad verdicts, 300 seed pairs; λ = 10, feature-print
-    /// scale 5). Columns: prequential accuracy / log-loss, then verdict AUC
-    /// on 86 never-dueled photos:
-    /// - 1.0 (the first batch-fit draft): 0.608 / 0.679, AUC 0.79. Worse
-    ///   log-loss than aesthetics alone (0.678).
-    /// - 0.3: 0.611 / 0.650, AUC 0.84.
-    /// - 0 (no seed): 0.581 / 0.662, AUC 0.87.
-    ///
-    /// 0.3 keeps FR-5.4's seed while letting duels outvote it. On this
-    /// library the user's favorites ran against their duel choices (AUC
-    /// 0.44 under the old ranker).
-    static let rankerFavoriteSeedWeight: Float = 0.3
+    /// The smallest learned weight the settings call a lean — "for" or
+    /// "against" (FR-11.2) — rather than an untrained coefficient still sitting
+    /// at its prior. Weights are on traits scaled 0...1, and the L2 penalty holds
+    /// an unevidenced weight within a hair of its prior, so anything this small
+    /// is the app having no opinion yet, and saying "for" about it would be
+    /// claiming one.
+    static let traitLeanMinimumWeight: Float = 0.02
 
     /// Long-edge pixel size for duel images.
     static let duelImagePixelSize = 1024
@@ -1129,4 +1179,57 @@ nonisolated enum Thresholds {
     /// glass glyph stays — see those call sites for why the two are kept
     /// separate rather than drawing the glass itself this large.
     static let minimumTouchTarget: CGFloat = 44
+
+    // MARK: How far each of the user's standards may be moved (FR-11.1)
+    //
+    // Each standard the settings offer (`Standard`) is moved on a slider across
+    // one of these ranges, in these steps. The *shipped* value of every one is
+    // the constant documented above; the range is where the control may take
+    // it, chosen to be wide enough to disagree with the shipped line in either
+    // direction and narrow enough that no setting can switch its own rule off
+    // by accident — a person-detection bar of 0% would set aside every photo
+    // with a figure in it, a smallest-photo bar of 0 px would admit thumbnails.
+    // Ranges are unverified against real libraries beyond that reasoning; widen
+    // one when a user's library genuinely needs the room. Each slider's grid is
+    // anchored at its shipped value (`Standard.sliderRange`), so a range's end
+    // is the nearest grid point inside it, not necessarily the number below.
+
+    /// Slider step for a width in pixels.
+    static let adjustablePixelStep: Double = 100
+    /// Slider step for a count (faces, photos).
+    static let adjustableCountStep: Double = 1
+    /// Slider step for a confidence, share, score or distance on a 0…1-ish scale.
+    static let adjustableFractionStep: Double = 0.01
+    /// Slider step for a distance in degrees of latitude/longitude.
+    static let adjustableDegreeStep: Double = 0.1
+
+    static let adjustableMinimumWidthRange: ClosedRange<Double> = 1000...8000
+    static let adjustablePersonSizeRange: ClosedRange<Double> = 0.02...0.6
+    static let adjustableCrowdSizeRange: ClosedRange<Double> = 2...20
+    static let adjustablePersonConfidenceRange: ClosedRange<Double> = 0.05...0.95
+    static let adjustablePeopleLabelConfidenceRange: ClosedRange<Double> = 0.3...0.99
+    static let adjustablePeopleLabelCorroboratedRange: ClosedRange<Double> = 0.1...0.9
+    static let adjustableBodyCorroborationRange: ClosedRange<Double> = 0.02...0.6
+    static let adjustableNatureConfidenceRange: ClosedRange<Double> = 0.1...0.9
+    static let adjustableOutdoorCorroborationRange: ClosedRange<Double> = 0.05...0.9
+    /// Apple's aesthetics score runs -1...1 and a photo rated *below* the bar
+    /// is set aside, so the bar's own range runs from -1 (nothing can rate
+    /// below it: nothing is set aside as flawed) up to 0 (every photo rated
+    /// below neutral is). Its upper half is not offered: a bar above neutral
+    /// would set aside ordinarily mediocre but intact photos, which this gate
+    /// exists not to do (`severelyFlawedAestheticsScore`).
+    static let adjustableFlawQualityRange: ClosedRange<Double> = (-1)...0
+    static let adjustableSmudgeConfidenceRange: ClosedRange<Double> = 0.3...0.99
+    static let adjustableSameShotDistanceRange: ClosedRange<Double> = 0.1...1.5
+    static let adjustableVarietyToleranceRange: ClosedRange<Double> = 0...1
+    static let adjustableVarietySimilarityRange: ClosedRange<Double> = 0.01...0.5
+    /// Degrees: from "the next town over" to a few hundred kilometres.
+    static let adjustablePlaceTownDistanceRange: ClosedRange<Double> = 0.1...3
+    static let adjustablePlaceLandscapeDistanceRange: ClosedRange<Double> = 0.5...10
+    static let adjustablePlaceRegionDistanceRange: ClosedRange<Double> = 1...20
+    static let adjustableOrderingWindowRange: ClosedRange<Double> = 1...20
+
+    /// Kilometres per degree of latitude — only to say a distance in degrees in
+    /// kilometres as well, which is the unit a person has a feel for.
+    static let kilometresPerDegree = 111.0
 }

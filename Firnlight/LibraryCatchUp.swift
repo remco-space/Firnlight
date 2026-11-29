@@ -60,6 +60,10 @@ final class LibraryCatchUp {
     private var againRequested = false
     /// The slow fallback recheck described on the type's own doc comment.
     private var authorizationNarrowingRecheckTask: Task<Void, Never>?
+    /// FR-2.6's "looks again": a scan that could not read the library kept
+    /// everything and said so; this pass is scheduled so it does not wait for
+    /// a library change that may never come.
+    private var unreadableRetryTask: Task<Void, Never>?
     /// FR-5.13's background place-name enrichment, whose answer is
     /// ranking-relevant again per FR-5.14's fifth scale (see
     /// `runPlaceNameLookupLoop`) — silent, never gates anything the
@@ -77,9 +81,22 @@ final class LibraryCatchUp {
     /// place, so it never counts against this.
     private(set) var placeNamesPending = 0
 
+    /// FR-11.1: what the user's standards were when the library was last
+    /// looked over, so a change that calls for another look (the smallest
+    /// photo considered, or any standard that changes what the app makes of a
+    /// photo) starts one, and a change that does not — a trait switched off, a
+    /// variety standard — does not walk the library for nothing.
+    private var observedMinimumWidth = Adjustments.current.minimumPixelWidth
+    private var observedAnalysisGeneration = Adjustments.analysisGeneration
+    private var observedPlaceFingerprint = Adjustments.placeFingerprint
+    private var adjustmentsObserver: (any NSObjectProtocol)?
+
     /// Starts watching the library and catches up with it now. Safe to call
     /// repeatedly — the watcher is registered once.
     func begin(context: ModelContext, authorization: PhotoLibraryAuthorization) {
+        // A preview host is not a user's session: no scan, no analysis (see
+        // `PreviewIsolation`).
+        guard !PreviewIsolation.isActive else { return }
         self.context = context
         self.authorization = authorization
         if watcher == nil {
@@ -101,6 +118,35 @@ final class LibraryCatchUp {
         if placeNameTask == nil {
             placeNameTask = Task { [weak self] in await self?.runPlaceNameLookupLoop() }
         }
+        if adjustmentsObserver == nil {
+            adjustmentsObserver = NotificationCenter.default.addObserver(
+                forName: Adjustments.didChange, object: nil, queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.adjustmentsDidChange() }
+            }
+        }
+        observedMinimumWidth = Adjustments.current.minimumPixelWidth
+        observedAnalysisGeneration = Adjustments.analysisGeneration
+        observedPlaceFingerprint = Adjustments.placeFingerprint
+        request(afterSettling: false)
+    }
+
+    /// FR-11.1: a standard the user moved. Only a change that calls for
+    /// another pass over the library starts one (see `observedMinimumWidth`);
+    /// the pass itself is the ordinary catch-up — the scan admits or drops
+    /// photos by the new smallest size, and the analysis that follows
+    /// re-examines every record whose analysis version is behind
+    /// (`Adjustments.analysisGeneration` is part of it), in the background and
+    /// without touching a judgment (FR-5.2).
+    private func adjustmentsDidChange() {
+        let width = Adjustments.current.minimumPixelWidth
+        let generation = Adjustments.analysisGeneration
+        let places = Adjustments.placeFingerprint
+        guard width != observedMinimumWidth || generation != observedAnalysisGeneration
+            || places != observedPlaceFingerprint else { return }
+        observedMinimumWidth = width
+        observedAnalysisGeneration = generation
+        observedPlaceFingerprint = places
         request(afterSettling: false)
     }
 
@@ -122,6 +168,8 @@ final class LibraryCatchUp {
         watcher = nil
         authorizationNarrowingRecheckTask?.cancel()
         authorizationNarrowingRecheckTask = nil
+        unreadableRetryTask?.cancel()
+        unreadableRetryTask = nil
         placeNameTask?.cancel()
         placeNameTask = nil
         task?.cancel()
@@ -214,6 +262,14 @@ final class LibraryCatchUp {
         await analysis.standDownForCatchUp()
         await scanner.scan(into: context)
         analysis.startUnlessStopped(container: context.container)
+        unreadableRetryTask?.cancel()
+        unreadableRetryTask = nil
+        if case .failed = scanner.outcome {
+            unreadableRetryTask = Task { [weak self] in
+                guard (try? await Task.sleep(for: Thresholds.unreadableLibraryRetryInterval)) != nil else { return }
+                self?.request(afterSettling: false)
+            }
+        }
     }
 
     /// FR-5.13's background place-name lookup: one `PlaceNameLookup.resolveNext()`

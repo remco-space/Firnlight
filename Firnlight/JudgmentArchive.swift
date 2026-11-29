@@ -94,6 +94,13 @@ nonisolated enum JudgmentArchive {
         /// `currentStandard`), which is not the same as having chosen `1.0`
         /// and must not be exported as though it were.
         var standard: Double?
+        /// The user's adjustments (section 11): standards moved off their
+        /// shipped values and traits or places switched off, each with the
+        /// time it was last written so the later write wins on merge.
+        /// Optional, like `standard`, so an archive from before they existed
+        /// still reads and one written now still reads in an older build
+        /// (which ignores the field) — no format bump.
+        var adjustments: [Adjustments.Archived]?
 
         struct Choice: Codable {
             var winnerKey: String
@@ -146,8 +153,10 @@ nonisolated enum JudgmentArchive {
         /// only when this device had never set one of its own; see the merge
         /// rule in `restore`.
         var standardAdopted = false
+        /// How many adjustments the archive changed here (FR-7.4, section 11).
+        var adjustments = 0
 
-        var isEmpty: Bool { choices == 0 && verdicts == 0 && ignores == 0 && corrections == 0 && !standardAdopted }
+        var isEmpty: Bool { choices == 0 && verdicts == 0 && ignores == 0 && corrections == 0 && adjustments == 0 && !standardAdopted }
     }
 
     enum ArchiveError: LocalizedError {
@@ -180,6 +189,7 @@ nonisolated enum JudgmentArchive {
             Archive.Ignore(photoKey: $0.photoKey, isIgnored: $0.isIgnored, timestamp: $0.timestamp)
         }
         archive.standard = currentStandard()
+        archive.adjustments = try Adjustments.archived(in: context)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -207,7 +217,7 @@ nonisolated enum JudgmentArchive {
     /// the SwiftData store the rest of this file walks, and `ExportModel` is
     /// `@MainActor`-isolated while this function runs `@concurrent` off it.
     private static func currentStandard() -> Double? {
-        let stored = UserDefaults.standard.double(forKey: ExportModel.strictnessDefaultsKey)
+        let stored = AppDefaults.store.double(forKey: ExportModel.strictnessDefaultsKey)
         return stored > 0 ? stored : nil
     }
 
@@ -310,14 +320,28 @@ nonisolated enum JudgmentArchive {
         // never replaces a choice, verdict or ignore already here.
         if let standard = archive.standard, standard > 0 {
             let key = ExportModel.strictnessDefaultsKey
-            if UserDefaults.standard.double(forKey: key) == 0 {
-                UserDefaults.standard.set(standard, forKey: key)
+            if AppDefaults.store.double(forKey: key) == 0 {
+                AppDefaults.store.set(standard, forKey: key)
                 summary.standardAdopted = true
             }
         }
 
+        // Section 11 + FR-7.4/FR-9.1: the user's adjustments travel with their
+        // judgments. Unlike choices they are not additive — a standard has one
+        // value — so they merge by the rule they would merge across devices:
+        // per setting, the later write wins.
+        if let adjustments = archive.adjustments {
+            summary.adjustments = try Adjustments.merge(adjustments, into: context)
+        }
+
         try context.save()
-        log.info("Restored \(summary.choices) choices, \(summary.verdicts) verdicts, \(summary.ignores) ignores, \(summary.corrections) corrections applied (\(summary.skipped) already here), standard adopted: \(summary.standardAdopted)")
+        if summary.adjustments > 0 {
+            // The restored words become the app's current ones: what the
+            // pipeline reads, and — if an analysis standard moved — what
+            // re-examines the library, exactly as a change made here would.
+            try Adjustments.load(from: context)
+        }
+        log.info("Restored \(summary.choices) choices, \(summary.verdicts) verdicts, \(summary.ignores) ignores, \(summary.corrections) corrections applied (\(summary.skipped) already here), standard adopted: \(summary.standardAdopted), \(summary.adjustments) adjustments")
         return summary
     }
 
@@ -339,7 +363,7 @@ nonisolated enum JudgmentArchive {
     /// fresh suggestion after reset still moves the size to match it, same as
     /// always. `resetLearnedTaste` below leaves it untouched, which is what
     /// makes this sentence true rather than aspirational.
-    static let resetStays = "Your photos, the wallpaper album in Photos, and everything the app has scanned and analyzed. Firnlight starts ranking from your Photos favorites again, as it did on the first launch. The album size you’ve set, relative to the suggestion, carries over unchanged."
+    static let resetStays = "Your photos, the wallpaper album in Photos, and everything the app has scanned and analyzed. Firnlight starts ranking from your Photos favorites again, as it did on the first launch. The album size you’ve set, relative to the suggestion, and your adjustments — the standards you’ve moved and the traits you’ve switched off — carry over unchanged."
 
     /// Discards everything the app has learned about the user's taste.
     ///

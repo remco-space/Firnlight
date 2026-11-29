@@ -101,6 +101,12 @@ nonisolated enum ImageAnalyzer {
 
     static func analyze(_ image: CGImage) async throws -> Outcome {
         var outcome = Outcome()
+        // One copy of the user's standards (FR-11.1) for the whole photo, so a
+        // standard moved mid-run never gives one photo two answers.
+        let standards = Adjustments.current
+        let peopleLabels = standards.labels(.people)
+        let natureSceneLabels = standards.labels(.natureScene)
+        let natureObjectLabels = standards.labels(.natureObject)
 
         // 1. Aesthetics — score is kept either way; utility images exit early.
         let aesthetics = try await CalculateImageAestheticsScoresRequest().perform(on: image)
@@ -111,14 +117,14 @@ nonisolated enum ImageAnalyzer {
         // 1.5. Flawed — a badly blurred, smeared, or obstructed frame, however
         // good the scene would otherwise be (FR-3.1). Two independent gates;
         // see the type doc comment for why neither alone is redundant.
-        if outcome.aestheticsScore < Thresholds.severelyFlawedAestheticsScore {
+        if outcome.aestheticsScore < standards.severelyFlawedAestheticsScore {
             outcome.isFlawed = true
             // Debug-level so severelyFlawedAestheticsScore can be tuned from real library data.
             log.debug("Rejected as flawed; overallScore: \(outcome.aestheticsScore, format: .fixed(precision: 2))")
             return outcome
         }
         let smudge = try await DetectLensSmudgeRequest().perform(on: image)
-        if smudge.confidence >= Thresholds.lensSmudgeConfidenceThreshold {
+        if smudge.confidence >= standards.lensSmudgeConfidenceThreshold {
             outcome.isFlawed = true
             // Debug-level so lensSmudgeConfidenceThreshold can be tuned from real library data.
             log.debug("Rejected as flawed; lens smudge confidence: \(smudge.confidence, format: .fixed(precision: 2))")
@@ -128,16 +134,16 @@ nonisolated enum ImageAnalyzer {
         // 2. People — a crowd, a frame-dominating face, or a prominent confident
         // human rectangle. Distant tiny figures in a cityscape are allowed.
         let faces = try await DetectFaceRectanglesRequest().perform(on: image)
-        if faces.count >= Thresholds.crowdFaceCount
-            || faces.contains(where: { $0.boundingBox.height >= Thresholds.personProminenceHeight }) {
+        if faces.count >= standards.crowdFaceCount
+            || faces.contains(where: { $0.boundingBox.height >= standards.personProminenceHeight }) {
             outcome.hasPeople = true
             return outcome
         }
         let humans = try await DetectHumanRectanglesRequest().perform(on: image)
-        outcome.personProminence = Self.personProminence(faces: faces, humans: humans)
+        outcome.personProminence = Self.personProminence(faces: faces, humans: humans, humanConfidence: standards.humanConfidenceThreshold)
         if humans.contains(where: {
-            $0.confidence >= Thresholds.humanConfidenceThreshold
-                && $0.boundingBox.height >= Thresholds.personProminenceHeight
+            $0.confidence >= standards.humanConfidenceThreshold
+                && $0.boundingBox.height >= standards.personProminenceHeight
         }) {
             outcome.hasPeople = true
             return outcome
@@ -150,14 +156,14 @@ nonisolated enum ImageAnalyzer {
         // (each too weak alone) rejects together.
         let labels = try await ClassifyImageRequest().perform(on: image)
         let personLabel = labels
-            .filter { Thresholds.peopleLabels.contains($0.identifier.lowercased()) }
+            .filter { peopleLabels.contains($0.identifier.lowercased()) }
             .max { $0.confidence < $1.confidence }
         if let person = personLabel,
-           person.confidence >= Thresholds.peopleLabelConfidenceThreshold
-            || (person.confidence >= Thresholds.corroboratedPeopleLabelThreshold
+           person.confidence >= standards.peopleLabelConfidenceThreshold
+            || (person.confidence >= standards.corroboratedPeopleLabelThreshold
                 && humans.contains(where: {
-                    $0.confidence >= Thresholds.corroboratedHumanConfidenceThreshold
-                        && $0.boundingBox.height >= Thresholds.personProminenceHeight
+                    $0.confidence >= standards.corroboratedHumanConfidenceThreshold
+                        && $0.boundingBox.height >= standards.personProminenceHeight
                 })) {
             outcome.hasPeople = true
             // Debug-level so both people-label thresholds can be tuned from real library data.
@@ -169,12 +175,12 @@ nonisolated enum ImageAnalyzer {
         // an object label (a flower, a plant) needs the classifier to have
         // seen `outdoor` too, or it reads as a still life — see
         // `Thresholds.natureObjectLabels`.
-        let confident = labels.filter { $0.confidence >= Thresholds.natureConfidenceThreshold }
+        let confident = labels.filter { $0.confidence >= standards.natureConfidenceThreshold }
         let outdoorConfidence = labels
             .first { $0.identifier.lowercased() == "outdoor" }?.confidence ?? 0
-        outcome.isNature = confident.contains { Thresholds.natureSceneLabels.contains($0.identifier.lowercased()) }
-            || (outdoorConfidence >= Thresholds.outdoorCorroborationThreshold
-                && confident.contains { Thresholds.natureObjectLabels.contains($0.identifier.lowercased()) })
+        outcome.isNature = confident.contains { natureSceneLabels.contains($0.identifier.lowercased()) }
+            || (outdoorConfidence >= standards.outdoorCorroborationThreshold
+                && confident.contains { natureObjectLabels.contains($0.identifier.lowercased()) })
         guard outcome.isNature else {
             // Debug-level so the allowlist can be tuned from real library data.
             let rejected = (confident.isEmpty
@@ -239,11 +245,12 @@ nonisolated enum ImageAnalyzer {
     /// only the latter is confidence-gated.
     private static func personProminence(
         faces: [FaceObservation],
-        humans: [HumanObservation]
+        humans: [HumanObservation],
+        humanConfidence: Float
     ) -> Float {
         let faceHeight = faces.map(\.boundingBox.height).max() ?? 0
         let bodyHeight = humans
-            .filter { $0.confidence >= Thresholds.humanConfidenceThreshold }
+            .filter { $0.confidence >= humanConfidence }
             .map(\.boundingBox.height)
             .max() ?? 0
         return Float(max(faceHeight, bodyHeight))

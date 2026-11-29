@@ -12,6 +12,60 @@ heading when that version is released (FR-10.3).
 
 ## [Unreleased]
 
+### Added
+
+- Settings now shows every line Firnlight draws about your photos — the
+  smallest photo considered, what counts as a person, a crowd, nature or a
+  flaw, what counts as the same shot, and how readily the album trades rank
+  for variety — each beside the value it ships with, and lets you move it.
+  Each change says what it will set in motion before you apply it, and one
+  command returns everything to the shipped values (FR-11.1). The same page
+  covers which labels read as people, as nature or a cityscape, and as a
+  flower or plant, how far a photo may lie from a town, landscape or region
+  to count as in it, and how far apart the album keeps alike photos.
+- Settings lists everything your ranking is made of — every quality, and every
+  place by name — with how much each counts for you and which way it leans,
+  ordered by name or by weight, with a switch on each and a view of only what
+  is switched off. A switched-off trait stops counting at once and comes back
+  exactly as it was when switched on (FR-11.2).
+- Your adjustments are copied off the device and restored with your
+  judgments, and starting your taste over leaves them as set (FR-7.4, FR-7.5,
+  FR-9.1). They are held ready to travel between devices with everything else
+  once iCloud can carry it.
+
+### Fixed
+
+- A library scan that got an empty or short answer from Photos could take it
+  for "the user deleted everything" and remove every analyzed photo, leaving
+  hours of re-examination. Any removal beyond a handful of photos is now
+  confirmed on a second look that must agree with the first, photos Photos
+  has not finished describing are left alone, and a removal the scan holds
+  back is said on the Library tab instead of passing as "removed 0". The
+  place re-resolution that follows an upgrade or a changed place distance
+  resumes where it stopped if interrupted, and an upgrade no longer triggers
+  one when nothing changed. A scan whose two reads of the library disagree
+  reports that instead of a result, and a burst of photos reading as edited is
+  confirmed before the library's analysis is reset. A photo now drops out
+  only when Photos, asked for it by name, no longer has it (FR-2.4, FR-2.5, FR-2.6,
+  FR-5.2, FR-7.1, FR-8.12).
+- How many times your photo standards have changed what Firnlight makes of a
+  photo is now kept with the analysis it describes, so losing Firnlight's
+  preferences can no longer empty the grid until everything is re-examined
+  (FR-5.2). If your adjustments cannot be read, Firnlight says so and does not
+  open, instead of quietly running on the shipped standards (FR-8.12).
+- Previews and other tooling that launch the app's own executable no longer
+  touch your stores, your preferences, the ranker's saved weights, or the
+  network.
+- Settings: unapplied photo-standards changes survive switching tabs, and
+  closing the iPhone and iPad Settings sheet over them asks first.
+
+### Changed
+
+- A Photos favorite is now one of the things your ranking weighs, like the
+  time of year or the place: the app starts from "a favorite is a sign of a
+  better wallpaper", and your duels decide how much that counts, or whether
+  it counts at all (FR-5.4).
+
 ## [0.26.2] - 2026-09-27
 
 ### Fixed

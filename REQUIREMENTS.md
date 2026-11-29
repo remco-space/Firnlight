@@ -75,7 +75,14 @@ The app has three tabs matching the three stages of the journey:
   examined, only that photo is re-examined — never the whole library.
 - **FR-2.6** Photos deleted from the library, or edited until they no longer
   qualify (e.g. cropped too small), drop out of the app automatically —
-  including while the app is open, without a re-scan.
+  including while the app is open, without a re-scan. A photo drops out only
+  on the library's word that it is gone or no longer qualifies — never
+  because the library could not be read, or was read only in part. Where
+  the app cannot tell which, it keeps what it has, says so (FR-8.12), and
+  looks again; a library that really did shrink is reflected as soon as the
+  app can tell. *(Why: the app's examination of a library is hours of work;
+  a moment's bad read must not cost it, and a real deletion must not
+  linger.)*
 - **FR-2.7** Firnlight is always current with the user's library: it catches
   up at launch and follows changes as they happen, with nothing to press.
   There is no re-scan control, because there is nothing a re-scan would find
@@ -91,9 +98,9 @@ The app has three tabs matching the three stages of the journey:
   too. Admission is not judgment: a trait the app measures in order to keep or
   set aside a photo is still measured for what follows, so the user's own
   choices can weigh it among the photos that were kept (FR-5.2). The bar for
-  keeping is set generously for that reason — it rules out only what could not
-  hang on a desktop at all, and leaves where the user's own line falls to the
-  user.
+  keeping is, as the app ships, set generously for that reason — it rules out
+  only what could not hang on a desktop at all, and leaves where the user's
+  own line falls to the user, who may also move the bar itself (FR-11.1).
 - **FR-3.2** After analysis, the user sees how many photos were set aside and
   why, each reason named in the user's own terms.
 - **FR-3.3** Analysis can be interrupted at any time.
@@ -210,15 +217,17 @@ The app has three tabs matching the three stages of the journey:
   panoramas, where the crop can look very different from the full photo. Both
   photos are fully visible at once, however small the screen.
 - **FR-5.2** Ranking is learned entirely from the user's choices, over
-  everything the app can quantify about a photo — how it looks, what the photo
-  records of itself such as when and where it was taken, and anything else the
-  app is able to measure (FR-3.6). That set is deliberately not enumerated
+  everything the app can quantify about a photo and the user has not switched
+  off (FR-11.2) — how it looks, what the photo records of itself such as when
+  and where it was taken, and anything else the app is able to measure
+  (FR-3.8). That set is deliberately not enumerated
   here, and it grows as the platform and the app do: whatever the app can
   measure is a trait the user's choices may weigh, and measuring something
   only to reach a yes-or-no decision and then discarding it is not enough.
   Nothing is hard-coded: no trait counts for more or less than the user's own
-  decisions imply. The same library and the same judgments always produce the
-  same ranking, and photos are always compared on equal terms: nowhere — in a
+  decisions imply. The same library, the same judgments and the same
+  adjustments (section 11) always produce the same ranking, and photos are
+  always compared on equal terms: nowhere — in a
   ranking, a duel, or any tally or threshold built from photos' standings — is
   a photo examined the app's current way weighed against one still examined an
   older way as though they had been examined alike. When the app's
@@ -236,6 +245,10 @@ The app has three tabs matching the three stages of the journey:
   invested judgment is never lost.
 - **FR-5.4** Ranking starts from what the user has already said about their
   photos in Photos, so recommendations feel personal from the very first duel.
+  A favorite is a trait among the others (FR-5.2): the app opens by taking it
+  as a sign of a better wallpaper — an opening guess, like its reading of the
+  photos below — and from there the user's duels alone decide how much a
+  favorite counts, or whether it counts at all.
   What the user has said is folded in whenever the app learns of it — a
   favorite found by a later scan counts the same as one found by the first.
   Until the user has said anything at all — in Photos or in the app — the app
@@ -321,7 +334,7 @@ The app has three tabs matching the three stages of the journey:
   best set of the user's de-duplicated photos it can make at the chosen size —
   the best of their taste taken as a whole, not merely the top-ranked photos
   taken one by one. No place, scene, mood, season or anything else the app
-  weighs (FR-5.2) crowds the rest out: among photos the user's taste rates
+  measures (FR-5.2) crowds the rest out: among photos the user's taste rates
   nearly alike, one unlike those already chosen wins over one more like them,
   while a photo the user's taste clearly rates higher never gives way to
   variety. Each sync reports the total plus how many were added and removed.
@@ -426,11 +439,13 @@ The app has three tabs matching the three stages of the journey:
 - **FR-7.4** The user can copy everything they have decided off the device, and
   restore it — here or on another device. "Everything they have decided" is
   every decision section 9 gives cross-device meaning — the album-size
-  standard (FR-6.12) as much as any choice or verdict. *(Why: until judgments
+  standard (FR-6.12) and the user's adjustments (section 11) as much as any
+  choice or verdict. *(Why: until judgments
   travel on their own (section 9), one lost container is a total loss.)*
 - **FR-7.5** The user can discard what the app has learned and start their
   taste over, told first what goes and what stays. It never happens by
-  accident.
+  accident. The user's adjustments (section 11) are set, not learned, and
+  stay as set.
 
 ## 8. Native feel
 
@@ -552,7 +567,9 @@ The app has three tabs matching the three stages of the journey:
 ## 9. Across the user's devices
 
 - **FR-9.1** A judgment made on one device counts on all of them, against the
-  same photo: the user trains one taste, not one per device.
+  same photo: the user trains one taste, not one per device. The user's
+  adjustments (section 11) are theirs in the same way, not the device's: one
+  made on one device counts on all of them.
 - **FR-9.2** A photo that has not reached this device yet keeps everything the
   user decided about it: those judgments take effect the moment it arrives.
 - **FR-9.3** Everything works with no network and with no iCloud account at
@@ -641,10 +658,62 @@ The app has three tabs matching the three stages of the journey:
   download; words cannot show that, a stale or mocked-up picture is a
   false promise, and a picture too small to read shows nothing at all.)*
 
+## 11. The user's own adjustments
+
+- **FR-11.1** Every line the app draws about photos is the user's to move.
+  Wherever the app decides something about a photo by a standard of its own —
+  what is worth considering (FR-2.1), what is set aside (FR-3.1), what counts
+  as the same shot (FR-4.2), how readily the album trades rank for variety
+  (FR-6.1) — the app's settings show that standard in the user's own terms,
+  beside the value the app ships with, and let the user change it. The
+  standards are deliberately not enumerated here: a line the app draws about
+  photos and does not show there is a defect. A rule this brief itself sets
+  about photos — that a candidate is wide, that a screenshot is set aside —
+  is not a line of the app's own and stays as the brief sets it; where the
+  app decides how such a rule applies by a standard of its own, that
+  standard is a line. What governs how the app works
+  rather than what it decides about photos — its pace, its care for battery
+  and network (FR-3.6, FR-3.7, FR-5.13), the shape of its interface (FR-8.1),
+  how it learns from the user's choices (FR-5.2) — is not offered; nor is
+  anything the user already sets elsewhere (FR-6.3), nor the desktop shape
+  every judgment was made against (FR-5.1). A changed standard is a change in
+  the app's understanding of photos and is carried out as FR-5.2 requires of
+  any such change: only the work the change calls for is redone — the whole
+  library re-examined if it must be — at no cost to any judgment (FR-5.3).
+  The setting says what a change will set in motion before the user commits
+  to it (FR-8.13). The album follows at the next sync (FR-6.10). Each
+  standard shows whether it differs from the shipped value, and one command
+  returns them all to it. *(Why: the app's lines are one author's guesses,
+  tuned against one library; a user whose library disagrees should not have
+  to wait for a release to say so.)*
+- **FR-11.2** The user can see what their ranking is made of, and choose what
+  it may be made of. The app's settings list every trait the ranking weighs
+  (FR-5.2) — one entry per thing a person would name, not per number the app
+  keeps, so every place the ranking knows by name (FR-5.14) is an entry of
+  its own — each in the user's own terms, told apart from every other, with
+  how much it currently counts in the user's own ranking and, where it leans
+  one way, whether for or against. The list is always complete, growing as
+  the traits and the library do, and is ordered by name or by how much each
+  entry counts, as the user chooses. Each entry carries a switch. A trait
+  switched off counts for nothing in the ranking, and that is all the switch
+  changes: the trait is still measured, still decides whatever FR-3.1 has it
+  decide, and still counts toward the album's variety (FR-6.1, FR-6.2). A
+  place switched off is silent only as itself — the larger places around it
+  still count (FR-5.14). The ranking follows at once, everywhere, as after
+  any judgment (FR-4.5, FR-5.10), and the album at the next sync (FR-6.10).
+  Switching a trait back on gives exactly the ranking the user's judgments
+  imply with it, as if it had never been off (FR-5.3). The user can always
+  see which traits are off, and bring up only those. *(Why: a taste a machine
+  has learned is only the user's own if they can see what it took from their
+  choices — which places, which qualities — and overrule it where it latched
+  onto something they never meant, such as the season their favourite trip
+  happened to fall in.)*
+
 ## Parked (deferred, or not currently possible)
 
-- The iCloud transport behind section 9 and FR-6.12: judgments and the
-  album-size standard are held ready to travel, but carrying them needs an
+- The iCloud transport behind section 9 and FR-6.12: judgments, the
+  album-size standard and the user's adjustments (section 11) are held ready
+  to travel, but carrying them needs an
   iCloud entitlement the app's current signing cannot have. Until it can,
   each device keeps its own copy and no judgment is lost — the fallback
   FR-9.3 demands anyway.

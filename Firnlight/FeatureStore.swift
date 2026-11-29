@@ -235,16 +235,27 @@ actor FeatureStore {
         // scores are unbounded and the prior is 0–1, so the two scales must
         // never interleave. Unscored records are short-lived: analysis
         // completion triggers a ranker rescore (AnalysisModel).
+        let unscored = PreferenceRanker.unscoredOrder()
         func rankKey(_ record: PhotoRecord) -> (Int, Float) {
             if let score = record.preferenceScore {
                 (1, score)
             } else {
-                (0, record.aestheticsScore + (record.isFavorite ? Thresholds.favoriteRankBoost : 0))
+                (0, unscored.key(aesthetics: record.aestheticsScore, isFavorite: record.isFavorite))
             }
         }
-        let records = fetched.sorted { rankKey($0) > rankKey($1) }
+        // Ties — every unscored photo when the user has switched Apple's rating
+        // off and no favorite weight is learned yet, say — end on the photo's
+        // device-independent key, so the same library, judgments and
+        // adjustments always give the same order (FR-5.2), not whichever order
+        // the store happened to return.
+        let records = fetched.sorted {
+            let lhs = rankKey($0), rhs = rankKey($1)
+            if lhs != rhs { return lhs > rhs }
+            return $0.judgmentKey != $1.judgmentKey ? $0.judgmentKey < $1.judgmentKey : $0.localIdentifier < $1.localIdentifier
+        }
 
-        let thresholdSquared = Thresholds.nearDuplicateDistance * Thresholds.nearDuplicateDistance
+        let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
+        let thresholdSquared = sameShotDistance * sameShotDistance
         var kept: [Candidate] = []
         var keptVectors: [[Float]] = []
         var keptSignatures: [MixSignature] = []
@@ -363,6 +374,11 @@ actor FeatureStore {
             return (candidates, vectors)
         }
 
+        // The user's two variety standards (FR-11.1), read once for the pick.
+        let standards = Adjustments.current
+        let tolerance = standards.albumMixScoreTolerance
+        let unscored = PreferenceRanker.unscoredOrder()
+        let similarity = standards.albumMixQualitativeSimilarityDistance
         var remaining = Array(candidates.indices)
         var selected: [Int] = []
         var selectedSignatures: [MixSignature] = []
@@ -373,16 +389,16 @@ actor FeatureStore {
             if selected.isEmpty {
                 winnerPosition = 0
             } else {
-                let bestKey = Self.candidateRankKey(candidates[remaining[0]])
+                let bestKey = Self.candidateRankKey(candidates[remaining[0]], unscored: unscored)
                 var bandEnd = 1
                 while bandEnd < remaining.count {
-                    let key = Self.candidateRankKey(candidates[remaining[bandEnd]])
-                    guard key.tier == bestKey.tier, bestKey.score - key.score <= Thresholds.albumMixScoreTolerance else { break }
+                    let key = Self.candidateRankKey(candidates[remaining[bandEnd]], unscored: unscored)
+                    guard key.tier == bestKey.tier, bestKey.score - key.score <= tolerance else { break }
                     bandEnd += 1
                 }
                 winnerPosition = (0..<bandEnd).min {
-                    Self.repetitionCount(of: signatures[remaining[$0]], against: selectedSignatures)
-                        < Self.repetitionCount(of: signatures[remaining[$1]], against: selectedSignatures)
+                    Self.repetitionCount(of: signatures[remaining[$0]], against: selectedSignatures, similarity: similarity)
+                        < Self.repetitionCount(of: signatures[remaining[$1]], against: selectedSignatures, similarity: similarity)
                 }!
             }
             let index = remaining.remove(at: winnerPosition)
@@ -400,11 +416,11 @@ actor FeatureStore {
     /// scored one (tier 1): the two scales aren't comparable (see
     /// `rankedCore`'s own doc comment), so `selectDiverseMix` compares tiers
     /// before scores, exactly like `rankedCore`'s sort already does.
-    private static func candidateRankKey(_ candidate: Candidate) -> (tier: Int, score: Float) {
+    private static func candidateRankKey(_ candidate: Candidate, unscored: PreferenceRanker.UnscoredOrder) -> (tier: Int, score: Float) {
         if let score = candidate.preferenceScore {
             (1, score)
         } else {
-            (0, candidate.aestheticsScore + (candidate.isFavorite ? Thresholds.favoriteRankBoost : 0))
+            (0, unscored.key(aesthetics: candidate.aestheticsScore, isFavorite: candidate.isFavorite))
         }
     }
 
@@ -415,7 +431,8 @@ actor FeatureStore {
     /// season, or anything else the app weighs". Lower is more distinct.
     private static func repetitionCount(
         of signature: MixSignature,
-        against selected: [MixSignature]
+        against selected: [MixSignature],
+        similarity: Float
     ) -> Double {
         var total = 0.0
         for other in selected {
@@ -451,7 +468,7 @@ actor FeatureStore {
             }.count
             total += Double(matchingPlaceScales) / 5
             if let quarter = signature.seasonQuarter, quarter == other.seasonQuarter { total += 1 }
-            if qualitativeDistance(signature, other) < Thresholds.albumMixQualitativeSimilarityDistance {
+            if qualitativeDistance(signature, other) < similarity {
                 total += 1
             }
         }
@@ -482,12 +499,13 @@ actor FeatureStore {
     /// `albumDiversityWindow` placed photos is largest.
     private func diversityOrdered(_ candidates: [Candidate], vectors: [[Float]]) -> [Candidate] {
         guard candidates.count > 2 else { return candidates }
+        let window = Adjustments.current.albumDiversityWindow // FR-11.1
 
         var remaining = Array(candidates.indices.dropFirst())
         var order = [candidates.indices.first!]
 
         while !remaining.isEmpty {
-            let recent = order.suffix(Thresholds.albumDiversityWindow)
+            let recent = order.suffix(window)
             var bestPosition = 0
             var bestSeparation = -Float.greatestFiniteMagnitude
             for (position, index) in remaining.enumerated() {
@@ -640,7 +658,8 @@ actor FeatureStore {
         // Unscored records sort to the bottom and simply never match `guard
         // let score`, ending the walk there same as reaching `badCeiling`.
         let records = fetched.sorted { ($0.preferenceScore ?? -.greatestFiniteMagnitude) > ($1.preferenceScore ?? -.greatestFiniteMagnitude) }
-        let thresholdSquared = Thresholds.nearDuplicateDistance * Thresholds.nearDuplicateDistance
+        let sameShotDistance = Adjustments.current.nearDuplicateDistance // FR-11.1
+        let thresholdSquared = sameShotDistance * sameShotDistance
 
         var keptVectors: [[Float]] = []
         var great: [Float] = []

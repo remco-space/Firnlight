@@ -263,7 +263,7 @@ nonisolated enum WallpaperAlbumSync {
         // its mere presence on the next launch means "the last sync did not
         // finish" (see restoreInterruptedSync).
         if !currentOrder.isEmpty {
-            UserDefaults.standard.set(currentOrder, forKey: interruptedMembershipDefaultsKey)
+            AppDefaults.store.set(currentOrder, forKey: interruptedMembershipDefaultsKey)
         }
 
         // Two transactions: remove-and-re-add within a single change request
@@ -300,7 +300,7 @@ nonisolated enum WallpaperAlbumSync {
                 }
                 // The rollback put the previous membership back, so there is
                 // nothing left for the next launch to restore.
-                UserDefaults.standard.removeObject(forKey: interruptedMembershipDefaultsKey)
+                AppDefaults.store.removeObject(forKey: interruptedMembershipDefaultsKey)
             }
             throw error
         }
@@ -320,7 +320,7 @@ nonisolated enum WallpaperAlbumSync {
 
         // The album is rebuilt and read back, so the pre-sync membership is no
         // longer worth restoring to (FR-6.8).
-        UserDefaults.standard.removeObject(forKey: interruptedMembershipDefaultsKey)
+        AppDefaults.store.removeObject(forKey: interruptedMembershipDefaultsKey)
 
         // FR-6.6: carry the verification result in the outcome so ExportView
         // can tell the user honestly, not just log it.
@@ -352,12 +352,12 @@ nonisolated enum WallpaperAlbumSync {
     /// album survive being renamed in Photos (FR-6.9). Finding nothing is a
     /// real state, not a failure to paper over — see `SyncError.albumNotVisible`.
     private static func findAlbum(named name: String) -> PHAssetCollection? {
-        if let storedID = UserDefaults.standard.string(forKey: storedIdentifierDefaultsKey),
+        if let storedID = AppDefaults.store.string(forKey: storedIdentifierDefaultsKey),
            let byIdentifier = fetchAlbum(identifier: storedID) {
             return byIdentifier
         }
         if let byTitle = fetchAlbum(named: name) {
-            UserDefaults.standard.set(byTitle.localIdentifier, forKey: storedIdentifierDefaultsKey)
+            AppDefaults.store.set(byTitle.localIdentifier, forKey: storedIdentifierDefaultsKey)
             return byTitle
         }
         return nil
@@ -385,7 +385,7 @@ nonisolated enum WallpaperAlbumSync {
         guard let created = fetchAlbum(named: name) else {
             throw SyncError.albumCreationFailed
         }
-        UserDefaults.standard.set(created.localIdentifier, forKey: storedIdentifierDefaultsKey)
+        AppDefaults.store.set(created.localIdentifier, forKey: storedIdentifierDefaultsKey)
         log.info("Created album “\(name, privacy: .public)”")
         return true
     }
@@ -418,7 +418,7 @@ nonisolated enum WallpaperAlbumSync {
     /// contents. The record is cleared only on success, so an interrupted
     /// restore stays on offer.
     static func restoreInterruptedSync(confirm: @Sendable (PhotosChange) async -> Bool) async {
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         guard let identifiers = defaults.stringArray(forKey: interruptedMembershipDefaultsKey),
               !identifiers.isEmpty else { return }
 
@@ -479,7 +479,7 @@ nonisolated enum WallpaperAlbumSync {
     /// the Export tab can offer to put it back (FR-6.8). A plain read of the
     /// record `sync` writes before it touches anything.
     static var hasInterruptedSync: Bool {
-        UserDefaults.standard.stringArray(forKey: interruptedMembershipDefaultsKey)?.isEmpty == false
+        AppDefaults.store.stringArray(forKey: interruptedMembershipDefaultsKey)?.isEmpty == false
     }
 
     private static func fetchAlbum(identifier: String) -> PHAssetCollection? {

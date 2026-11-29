@@ -32,6 +32,13 @@ nonisolated enum JudgmentStore {
     /// Every model the app persists. The container is built from the union;
     /// each configuration below then claims a disjoint subset.
     private static var fullSchema: Schema {
+        Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self, ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self])
+    }
+
+    /// The shape `default.store` was written in before the judgments split —
+    /// without anything added since, so opening it for the migration below
+    /// never adds a table to a file that is about to be emptied of judgments.
+    private static var legacySchema: Schema {
         Schema([PhotoRecord.self, PlaceNameRecord.self, ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self])
     }
 
@@ -46,6 +53,17 @@ nonisolated enum JudgmentStore {
 
     /// The container every view and actor shares.
     static func makeContainer() throws -> ModelContainer {
+        // An Xcode preview host shares the app's bundle identifier and so its
+        // stores; it gets throwaway ones instead (see `PreviewIsolation`).
+        if PreviewIsolation.isActive {
+            return try ModelContainer(
+                for: fullSchema,
+                configurations: [
+                    ModelConfiguration("default", schema: Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+                    ModelConfiguration("Judgments", schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]), isStoredInMemoryOnly: true, cloudKitDatabase: .none),
+                ]
+            )
+        }
         migrateLegacyJudgmentsIfNeeded()
 
         let local = ModelConfiguration(
@@ -54,17 +72,23 @@ nonisolated enum JudgmentStore {
             // category `PhotoRecord.featurePrint` already is (see its own
             // doc comment) — so it belongs beside `PhotoRecord`, never in the
             // judgments store.
-            schema: Schema([PhotoRecord.self, PlaceNameRecord.self]),
+            schema: Schema([PhotoRecord.self, PlaceNameRecord.self, AnalysisStateRecord.self]),
             url: localStoreURL,
             cloudKitDatabase: .none
         )
         let judgments = ModelConfiguration(
             "Judgments",
-            schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self]),
+            schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]),
             url: judgmentsStoreURL,
             cloudKitDatabase: .none
         )
-        return try ModelContainer(for: fullSchema, configurations: [local, judgments])
+        let container = try ModelContainer(for: fullSchema, configurations: [local, judgments])
+        // The user's adjustments (FR-11.1) are read by the analysis pipeline,
+        // the ranker and the album from wherever they run, so they are loaded
+        // into `Adjustments.current` the moment the store opens — before any
+        // of those can ask.
+        try Adjustments.load(from: ModelContext(container))
+        return container
     }
 
     // MARK: Migration
@@ -102,7 +126,7 @@ nonisolated enum JudgmentStore {
     /// and the dedupe is the actual guarantee. Anyone moving the container
     /// should still carry the marker across; anyone who forgets is covered.
     private static func migrateLegacyJudgmentsIfNeeded() {
-        let defaults = UserDefaults.standard
+        let defaults = AppDefaults.store
         guard !defaults.bool(forKey: migratedDefaultsKey) else { return }
         guard FileManager.default.fileExists(atPath: localStoreURL.path(percentEncoded: false)) else {
             // Fresh install: nothing to carry over.
@@ -114,11 +138,11 @@ nonisolated enum JudgmentStore {
             // Opened in the shape the file was written in, so it is guaranteed
             // to load, and released before the real container opens it again.
             let legacyConfiguration = ModelConfiguration(
-                schema: fullSchema,
+                schema: legacySchema,
                 url: localStoreURL,
                 cloudKitDatabase: .none
             )
-            let legacy = try ModelContainer(for: fullSchema, configurations: [legacyConfiguration])
+            let legacy = try ModelContainer(for: legacySchema, configurations: [legacyConfiguration])
             let legacyContext = ModelContext(legacy)
 
             let choices = try legacyContext.fetch(FetchDescriptor<ChoiceRecord>())
@@ -138,12 +162,12 @@ nonisolated enum JudgmentStore {
 
             let judgmentsConfiguration = ModelConfiguration(
                 "Judgments",
-                schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self]),
+                schema: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]),
                 url: judgmentsStoreURL,
                 cloudKitDatabase: .none
             )
             let destination = try ModelContainer(
-                for: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self]),
+                for: Schema([ChoiceRecord.self, VerdictRecord.self, IgnoreRecord.self, AdjustmentRecord.self]),
                 configurations: [judgmentsConfiguration]
             )
             let destinationContext = ModelContext(destination)
